@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Tide — a dusk fishing game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+  <div id="hud">
+    <div class="pill" id="coins">🪙 0</div>
+    <div class="pill" id="timer">🌆 3:00</div>
+    <div class="pill" id="goal">Goal: earn 500 coins or catch the Moon Koi</div>
+    <div class="pill" id="caught">🎣 0 caught</div>
+  </div>
+  <aside id="panel">
+    <h2>Lantern Tide</h2>
+    <p id="hint">Press <b>Space</b> or click to start the cast meter, again to cast.</p>
+    <div id="shop">
+      <h3>Dock shop</h3>
+      <button id="buy-rod">Better rod · 60🪙<span>casts farther, reels faster</span></button>
+      <button id="buy-lure">Glow lure · 50🪙<span>fish notice it from farther</span></button>
+      <button id="buy-line">Strong line · 50🪙<span>tension rises more slowly</span></button>
+    </div>
+    <div id="log-wrap"><h3>Catch log</h3><ul id="log"></ul></div>
+    <p class="keys">Space/click: cast &amp; hook · ↑↓ or W/S: lure depth<br>
+    Hold Space/click: reel · R: restart · M: mute</p>
+  </aside>
+  <div id="card" hidden></div>
+</main>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
