@@ -20,6 +20,23 @@ export const FISH_NAMES = [
   'Velvet', 'Wasabi', 'Yuzu', 'Zephyr', 'Bramble', 'Cinder', 'Dumpling', 'Ember',
 ];
 
+// Quality tiers (inspired by journal-driven fishing games): every individual
+// fish rolls a quality; rarer qualities glow in the water and sell for more.
+export const QUALITIES = [
+  { id: 'dusk', label: '', mult: 1, chance: 0.62, hue: null },
+  { id: 'shimmering', label: '✦ Shimmering', mult: 1.6, chance: 0.24, hue: '#bfe9ff' },
+  { id: 'gilded', label: '✦✦ Gilded', mult: 2.6, chance: 0.10, hue: '#ffd24d' },
+  { id: 'prismatic', label: '✦✦✦ Prismatic', mult: 4.5, chance: 0.04, hue: '#ff9ecf' },
+];
+
+// Tonight's Special: pier customers order a species; landing it pays a bonus
+// on top, then the next customer steps up. A reason for one more cast.
+export const CUSTOMERS = [
+  'Old Wen the noodle man', 'Auntie Pearl', 'the lighthouse keeper',
+  'two hungry twins', 'a travelling poet', 'Miso the cat (again)',
+  'the ferry captain', 'Grandma Sorrel',
+];
+
 export const GOAL_COINS = 500;
 export const SESSION_SECONDS = 180;
 export const UPGRADES = {

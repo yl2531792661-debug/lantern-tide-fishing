@@ -42,7 +42,7 @@ body {
 }
 #panel h2::before { content: '🏮 '; color: initial; -webkit-text-fill-color: #ffb35c; }
 #panel h3 { margin: 8px 0 4px; font-size: 15px; text-transform: uppercase; letter-spacing: 2px; color: #cdbcf5; }
-#hint { margin: 0; font-size: 15.5px; line-height: 1.35; min-height: 42px; }
+#hint { margin: 0; font-size: 15px; line-height: 1.3; min-height: 39px; }
 #album { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 #album .cell {
   text-align: center; padding: 3px 0 2px; border-radius: 8px;
@@ -59,7 +59,7 @@ body {
   background: linear-gradient(180deg, rgba(255,214,150,.16), rgba(255,214,150,.07));
   color: #f6ead2; cursor: pointer;
   border: 1.5px solid rgba(255,214,150,.5); border-radius: 11px;
-  padding: 5px 11px; font: inherit; font-size: 15px; font-weight: bold;
+  padding: 4px 11px; font: inherit; font-size: 14.5px; font-weight: bold;
   transition: transform .12s ease, background .12s ease, box-shadow .12s ease;
 }
 #shop button span { display: block; font-size: 12.5px; font-weight: normal; opacity: .78; margin-top: 1px; }
@@ -132,3 +132,11 @@ body {
 }
 #quest-reward { font-size: 13px; opacity: .88; margin-top: 5px; }
 #quest.done { border-color: #8fe3b0; }
+#order {
+  margin-top: 5px; padding: 4px 11px; border-radius: 11px; font-size: 13.5px; line-height: 1.3;
+  background: linear-gradient(180deg, rgba(255,158,207,.2), rgba(255,158,207,.07));
+  border: 1.5px dashed rgba(255,190,220,.65); color: #ffe3f1;
+}
+#order b { color: #ffd24d; }
+#card .quality { font-weight: bold; letter-spacing: 1px; }
+#card .pun { font-style: italic; opacity: .92; }
