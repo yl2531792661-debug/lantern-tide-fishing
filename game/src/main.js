@@ -20,7 +20,7 @@ const S = {
   upgrades: { rod: false, lure: false, line: false },
   power: 0, powerDir: 1, angle: -0.9,
   lure: { x: 300, y: WATER_Y - 120, vx: 0, vy: 0, depth: 0.3, jig: 0 },
-  fish: [], particles: [], bubbles: [], ripples: [],
+  fish: [], particles: [], bubbles: [], ripples: [], floaters: [],
   hooked: null, biteTimer: 0, biteWindow: 0, interested: null,
   tension: 0, distance: 0, fishPull: 0, pullTimer: 0, reelHeld: false,
   message: '', messageT: 0, shake: 0, ended: false,
@@ -94,9 +94,23 @@ function cast() {
 
 function splash(x, y, n = 16) {
   for (let i = 0; i < n; i++) {
-    S.particles.push({ x, y, vx: (rnd() - 0.5) * 150, vy: -40 - rnd() * 130, life: 0.7, kind: 'drop' });
+    S.particles.push({ x, y, vx: (rnd() - 0.5) * 170, vy: -50 - rnd() * 150, life: 0.75, kind: 'drop' });
   }
   S.ripples.push({ x, y: WATER_Y + 4, r: 6, life: 1 });
+  S.ripples.push({ x, y: WATER_Y + 4, r: 2, life: 1.25 });
+}
+
+// Golden celebration burst for the catch moment: sparks, rings, rising coins.
+function celebrate(x, y, big) {
+  const n = big ? 90 : 52;
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2, sp = 60 + rnd() * (big ? 340 : 230);
+    S.particles.push({
+      x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 130,
+      life: 0.9 + rnd() * 0.7, kind: rnd() < 0.3 ? 'coin' : 'spark',
+    });
+  }
+  for (let i = 0; i < 3; i++) S.ripples.push({ x, y: WATER_Y + 5, r: 8 + i * 14, life: 1.3 });
 }
 
 function beginWait() {
@@ -133,8 +147,12 @@ function landFish() {
   S.fish = S.fish.filter((f) => f !== fish);
   S.fish.push(spawnFish());
   S.hooked = null;
+  celebrate(212, WATER_Y - 44, sp.value >= 130);
+  splash(330, WATER_Y + 4, 30);
+  S.floaters.push({ x: 170, y: WATER_Y - 118, text: `+${value} 🪙`, life: 1.8, size: sp.value >= 130 ? 42 : 33 });
   sfx.catchJingle(sp.value >= 130); sfx.coin();
-  showCard(`${sp.emoji} ${sp.name}!`, `${kg} kg · sold for <b>${value} coins</b>.<br>${sp.name === 'Moon Koi' ? 'The legend of Lantern Tide is yours!' : 'The lantern glows a little brighter.'}`);
+  const stars = '⭐'.repeat(sp.value >= 130 ? 5 : sp.value >= 55 ? 4 : sp.value >= 30 ? 3 : sp.value >= 15 ? 2 : 1);
+  showCard(`${sp.emoji} ${sp.name}!`, `${stars}<br>${kg} kg · sold for <b>${value} coins</b>.<br>${sp.name === 'Moon Koi' ? 'The legend of Lantern Tide is yours!' : 'The lantern glows a little brighter.'}`);
   S.state = 'card';
   refreshHud();
   if (sp.name === 'Moon Koi' || S.coins >= GOAL_COINS) endGame(true);
@@ -142,8 +160,9 @@ function landFish() {
 
 function showCard(title, body) {
   const card = el('card');
-  card.innerHTML = `<div class="big">🎣</div><h2>${title}</h2><p>${body}</p><p>Click or press Space to keep fishing</p>`;
+  card.innerHTML = `<div class="big">🎣</div><h2>${title}</h2><p>${body}</p><p class="keep">Click or press Space to keep fishing</p>`;
   card.hidden = false;
+  card.classList.remove('pop'); void card.offsetWidth; card.classList.add('pop');
 }
 
 function endGame(won) {
@@ -194,7 +213,13 @@ function update(dt) {
     if (b.y < WATER_Y + 8) { b.y = FLOOR_Y - 10; b.x = 300 + rnd() * 640; }
   }
   S.particles = S.particles.filter((p) => (p.life -= dt) > 0);
-  for (const p of S.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 520 * dt; }
+  for (const p of S.particles) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += (p.kind === 'spark' ? 300 : p.kind === 'coin' ? 430 : 520) * dt;
+    if (p.kind !== 'drop') p.vx *= (1 - dt * 1.4);
+  }
+  S.floaters = S.floaters.filter((f) => (f.life -= dt) > 0);
+  for (const f of S.floaters) f.y -= 42 * dt;
   S.ripples = S.ripples.filter((r) => (r.life -= dt * 0.7) > 0);
   for (const r of S.ripples) r.r += 46 * dt;
   if (rnd() < dt * 0.7) S.ripples.push({ x: 340 + rnd() * 580, y: WATER_Y + 6 + rnd() * 26, r: 4, life: 0.8 });
@@ -291,8 +316,9 @@ function rounded(x, y, w, h, r) {
 function drawSky() {
   const dusk = clamp(1 - S.timeLeft / SESSION_SECONDS, 0, 1);
   const g = ctx.createLinearGradient(0, 0, 0, WATER_Y);
-  g.addColorStop(0, dusk > 0.6 ? '#241b52' : '#3a2a6e');
-  g.addColorStop(0.55, '#8a4a7d'); g.addColorStop(1, '#f2a65a');
+  g.addColorStop(0, dusk > 0.6 ? '#1d1647' : '#2e2266');
+  g.addColorStop(0.38, '#6d3a78'); g.addColorStop(0.68, '#c65a72');
+  g.addColorStop(0.88, '#f28a52'); g.addColorStop(1, '#ffc46b');
   ctx.fillStyle = g; ctx.fillRect(0, 0, PLAY_R + 40, WATER_Y);
   // stars fade in as night falls
   ctx.fillStyle = 'rgba(255,244,214,.85)';
@@ -306,8 +332,27 @@ function drawSky() {
   const sunY = 250 + dusk * 66;
   const halo = ctx.createRadialGradient(740, sunY, 8, 740, sunY, 190);
   halo.addColorStop(0, 'rgba(255,205,120,.85)'); halo.addColorStop(1, 'rgba(255,160,90,0)');
-  ctx.fillStyle = halo; ctx.fillRect(520, 40, 440, 300);
-  ctx.fillStyle = '#ffd98a'; ctx.beginPath(); ctx.arc(740, sunY, 44, 0, 7); ctx.fill();
+  ctx.fillStyle = halo; ctx.fillRect(500, 20, 480, 320);
+  const sunG = ctx.createRadialGradient(740, sunY - 12, 6, 740, sunY, 54);
+  sunG.addColorStop(0, '#fff3c4'); sunG.addColorStop(0.7, '#ffd98a'); sunG.addColorStop(1, '#ffab5e');
+  ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(740, sunY, 52, 0, 7); ctx.fill();
+  // crescent moon rising opposite the sun
+  ctx.save(); ctx.globalAlpha = 0.35 + dusk * 0.65;
+  ctx.fillStyle = '#f4f7ff'; ctx.shadowColor = '#cdd9ff'; ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.arc(150, 82, 24, Math.PI * 0.42, Math.PI * 1.58);
+  ctx.arc(166, 82, 19, Math.PI * 1.5, Math.PI * 0.5, true);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // birds heading home, little ink chevrons
+  ctx.strokeStyle = 'rgba(28,18,54,.8)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    const bx = ((i * 137 + S.t * 22) % 1080) - 60, by = 92 + (i % 3) * 30 + Math.sin(S.t * 2 + i) * 5;
+    const flap = Math.sin(S.t * 7 + i * 1.6) * 5;
+    ctx.beginPath();
+    ctx.moveTo(bx - 11, by + flap); ctx.quadraticCurveTo(bx - 3, by - 4, bx, by);
+    ctx.quadraticCurveTo(bx + 3, by - 4, bx + 11, by + flap); ctx.stroke();
+  }
   // mountain silhouettes, two parallax layers
   for (const [base, amp, color] of [[WATER_Y, 120, '#4a356e'], [WATER_Y, 74, '#33255c']]) {
     ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, base);
@@ -316,6 +361,27 @@ function drawSky() {
     }
     ctx.lineTo(PLAY_R + 40, base); ctx.closePath(); ctx.fill();
   }
+  // lighthouse on the far point, sweeping its beam as dusk deepens
+  const lhX = 922, lhBase = WATER_Y - 6;
+  ctx.fillStyle = '#241a4a';
+  ctx.beginPath(); ctx.moveTo(lhX - 34, lhBase); ctx.lineTo(lhX + 40, lhBase);
+  ctx.lineTo(lhX + 18, lhBase - 34); ctx.lineTo(lhX - 14, lhBase - 34); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f2e7d5'; ctx.fillRect(lhX - 9, lhBase - 108, 18, 76);
+  ctx.fillStyle = '#c64b4b';
+  ctx.fillRect(lhX - 9, lhBase - 92, 18, 13); ctx.fillRect(lhX - 9, lhBase - 62, 18, 13);
+  ctx.fillStyle = '#241a4a'; ctx.fillRect(lhX - 12, lhBase - 122, 24, 15);
+  ctx.beginPath(); ctx.moveTo(lhX - 14, lhBase - 122); ctx.lineTo(lhX, lhBase - 140);
+  ctx.lineTo(lhX + 14, lhBase - 122); ctx.closePath(); ctx.fill();
+  const lampOn = 0.35 + dusk * 0.65;
+  ctx.fillStyle = `rgba(255,220,140,${lampOn})`;
+  ctx.fillRect(lhX - 6, lhBase - 119, 12, 10);
+  const beamA = Math.sin(S.t * 0.45) * 0.5 - 2.55;
+  const beam = ctx.createLinearGradient(lhX, lhBase - 114, lhX + Math.cos(beamA) * 340, lhBase - 114 + Math.sin(beamA) * 340);
+  beam.addColorStop(0, `rgba(255,224,150,${0.34 * lampOn})`); beam.addColorStop(1, 'rgba(255,224,150,0)');
+  ctx.fillStyle = beam; ctx.beginPath(); ctx.moveTo(lhX, lhBase - 114);
+  ctx.lineTo(lhX + Math.cos(beamA - 0.09) * 350, lhBase - 114 + Math.sin(beamA - 0.09) * 350);
+  ctx.lineTo(lhX + Math.cos(beamA + 0.09) * 350, lhBase - 114 + Math.sin(beamA + 0.09) * 350);
+  ctx.closePath(); ctx.fill();
   // drifting clouds
   ctx.fillStyle = 'rgba(255,190,170,.35)';
   for (let i = 0; i < 5; i++) {
@@ -326,15 +392,38 @@ function drawSky() {
 
 function drawWater() {
   const g = ctx.createLinearGradient(0, WATER_Y, 0, H);
-  g.addColorStop(0, '#2e6f8e'); g.addColorStop(0.35, '#1d4e6e'); g.addColorStop(1, '#0d2440');
+  g.addColorStop(0, '#3d87a3'); g.addColorStop(0.3, '#25607f');
+  g.addColorStop(0.65, '#173d63'); g.addColorStop(1, '#0b1e3d');
   ctx.fillStyle = g; ctx.fillRect(0, WATER_Y, PLAY_R + 40, H - WATER_Y);
-  // sun glitter path
-  ctx.fillStyle = 'rgba(255,205,120,.5)';
-  for (let i = 0; i < 46; i++) {
-    const y = WATER_Y + 8 + i * 9;
-    const w = 26 + i * 2.4 + Math.sin(S.t * 3 + i * 1.7) * 18;
-    ctx.globalAlpha = 0.34 - i * 0.006;
-    ctx.fillRect(740 - w / 2 + Math.sin(i * 7.3) * 22, y, w, 3);
+  // warm sunset wash bleeding into the top of the water
+  const wash = ctx.createLinearGradient(0, WATER_Y, 0, WATER_Y + 130);
+  wash.addColorStop(0, 'rgba(255,160,90,.34)'); wash.addColorStop(1, 'rgba(255,160,90,0)');
+  ctx.fillStyle = wash; ctx.fillRect(0, WATER_Y, PLAY_R + 40, 130);
+  // sun glitter path, brighter and wider
+  for (let i = 0; i < 52; i++) {
+    const y = WATER_Y + 7 + i * 8.4;
+    const w = 34 + i * 3.1 + Math.sin(S.t * 3.2 + i * 1.7) * 26;
+    ctx.fillStyle = i % 3 ? 'rgba(255,205,120,.55)' : 'rgba(255,240,200,.8)';
+    ctx.globalAlpha = Math.max(0, 0.5 - i * 0.0085);
+    rounded(740 - w / 2 + Math.sin(i * 7.3 + S.t * 0.8) * 26, y, w, 3.4, 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // animated surface wavelets catching the light
+  ctx.strokeStyle = 'rgba(190,235,255,.5)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (let i = 0; i < 26; i++) {
+    const wx = 320 + ((i * 173 + S.t * (14 + (i % 4) * 5)) % 640);
+    const wy = WATER_Y + 10 + (i % 6) * 15;
+    ctx.globalAlpha = 0.16 + 0.2 * Math.abs(Math.sin(S.t * 1.8 + i * 2.1));
+    ctx.beginPath(); ctx.moveTo(wx, wy);
+    ctx.quadraticCurveTo(wx + 13, wy - 3.5, wx + 27, wy); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // drifting plankton sparkles deep down
+  ctx.fillStyle = 'rgba(160,255,230,.75)';
+  for (let i = 0; i < 42; i++) {
+    const px = 320 + ((i * 211) % 630), py = WATER_Y + 130 + ((i * 149) % 300);
+    ctx.globalAlpha = 0.12 + 0.3 * Math.abs(Math.sin(S.t * 1.3 + i * 1.9));
+    ctx.beginPath(); ctx.arc(px + Math.sin(S.t * 0.6 + i) * 7, py, 1.7, 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
   // god rays under the surface
@@ -368,7 +457,7 @@ function drawWater() {
 }
 
 function drawFish(f) {
-  const s = f.sp.size, wig = Math.sin(S.t * (f.state === 'hooked' ? 16 : 6) + f.phase);
+  const s = f.sp.size * 1.22, wig = Math.sin(S.t * (f.state === 'hooked' ? 16 : 6) + f.phase);
   ctx.save(); ctx.translate(f.x, f.y); ctx.scale(f.dir * s, s);
   const glow = f.sp.name === 'Moon Koi' || f.sp.name === 'Golden Carp';
   if (glow) { ctx.shadowColor = f.sp.hue; ctx.shadowBlur = 26; }
@@ -387,6 +476,17 @@ function drawFish(f) {
   ctx.beginPath(); ctx.ellipse(-2, -15, 13, 7, -0.5, 0, 7); ctx.fill();
   ctx.strokeStyle = 'rgba(30,30,70,.28)'; ctx.lineWidth = 4;
   for (const x of [-14, -2, 10]) { ctx.beginPath(); ctx.moveTo(x, -14); ctx.quadraticCurveTo(x + 5, 0, x, 14); ctx.stroke(); }
+  // scale shimmer + glossy back highlight
+  ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.6;
+  for (const [sx, sy] of [[-18, -6], [-8, 2], [2, -7], [12, 1], [-13, 7], [6, 8]]) {
+    ctx.beginPath(); ctx.arc(sx, sy, 5, 0.3, 2.6); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,.38)';
+  ctx.beginPath(); ctx.ellipse(2, -10, 20, 5, -0.12, 0, 7); ctx.fill();
+  // pectoral fin, paddling
+  ctx.fillStyle = 'rgba(255,255,255,.5)';
+  ctx.save(); ctx.translate(8, 7); ctx.rotate(0.6 + wig * 0.35);
+  ctx.beginPath(); ctx.ellipse(0, 6, 5, 10, 0, 0, 7); ctx.fill(); ctx.restore();
   // eye and mouth
   ctx.fillStyle = '#16213c'; ctx.beginPath(); ctx.arc(22, -5, 3.4, 0, 7); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(23, -6, 1.2, 0, 7); ctx.fill();
@@ -394,10 +494,23 @@ function drawFish(f) {
   ctx.beginPath(); ctx.arc(30, 3, 4.5, 0.4, 2.4); ctx.stroke();
   ctx.restore();
   if (S.interested === f && S.biteWindow > 0) {
-    ctx.font = 'bold 40px Georgia'; ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd24d'; ctx.strokeStyle = '#5a3200'; ctx.lineWidth = 5;
-    const bob = Math.sin(S.t * 14) * 4;
-    ctx.strokeText('!', f.x, f.y - 44 + bob); ctx.fillText('!', f.x, f.y - 44 + bob);
+    const bob = Math.sin(S.t * 14) * 5;
+    const bx = f.x, by = f.y - 62 + bob;
+    // pulsing alert rings on the water around the striking fish
+    for (let i = 0; i < 2; i++) {
+      const rr = 26 + ((S.t * 90 + i * 34) % 68);
+      ctx.strokeStyle = `rgba(255,210,77,${0.75 - rr / 130})`; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.ellipse(f.x, WATER_Y + 6, rr, rr * 0.22, 0, 0, 7); ctx.stroke();
+    }
+    ctx.save(); ctx.shadowColor = '#ffd24d'; ctx.shadowBlur = 22;
+    ctx.fillStyle = '#e2543e'; ctx.beginPath(); ctx.arc(bx, by, 25, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#ffd996'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(bx, by, 25, 0, 7); ctx.stroke();
+    ctx.font = 'bold 38px Georgia'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff7e0'; ctx.fillText('!', bx, by + 13);
+    ctx.beginPath(); ctx.moveTo(bx - 8, by + 22); ctx.lineTo(bx + 8, by + 22);
+    ctx.lineTo(bx, by + 36); ctx.closePath(); ctx.fillStyle = '#e2543e'; ctx.fill();
   } else if (f.curiosity > 0.3 && S.state === 'wait') {
     ctx.font = '20px Georgia'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,240,200,.9)';
     ctx.fillText('?', f.x, f.y - 34);
@@ -504,10 +617,39 @@ function draw() {
   for (const f of S.fish) drawFish(f);
   const { rodBase } = drawDockAndFisher();
   drawRodAndLine(rodBase);
-  ctx.fillStyle = '#fff3d6';
-  for (const p of S.particles) { ctx.globalAlpha = clamp(p.life, 0, 1); ctx.fillRect(p.x, p.y, 3, 3); }
+  for (const p of S.particles) {
+    ctx.globalAlpha = clamp(p.life, 0, 1);
+    if (p.kind === 'coin') {
+      ctx.fillStyle = '#ffd24d'; ctx.strokeStyle = '#b97e10'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, 6, 6 * Math.abs(Math.sin(S.t * 12 + p.x)), 0, 0, 7);
+      ctx.fill(); ctx.stroke();
+    } else if (p.kind === 'spark') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(S.t * 6 + p.x);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.moveTo(0, -7); ctx.lineTo(2, -2); ctx.lineTo(7, 0); ctx.lineTo(2, 2);
+      ctx.lineTo(0, 7); ctx.lineTo(-2, 2); ctx.lineTo(-7, 0); ctx.lineTo(-2, -2);
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    } else {
+      ctx.fillStyle = '#dff4ff'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, 7); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+  for (const f of S.floaters) {
+    ctx.font = `bold ${f.size}px Georgia`; ctx.textAlign = 'center';
+    ctx.globalAlpha = clamp(f.life, 0, 1);
+    ctx.strokeStyle = 'rgba(24,14,54,.92)'; ctx.lineWidth = 7;
+    ctx.strokeText(f.text, f.x, f.y); ctx.fillStyle = '#ffd24d'; ctx.fillText(f.text, f.x, f.y);
+  }
   ctx.globalAlpha = 1;
   ctx.restore();
+  // danger vignette while the line is about to snap
+  if (S.state === 'reel' && S.tension > 0.72) {
+    const danger = clamp((S.tension - 0.72) / 0.28, 0, 1) * (0.55 + 0.3 * Math.sin(S.t * 10));
+    const vg = ctx.createRadialGradient(500, 400, 320, 500, 400, 760);
+    vg.addColorStop(0, 'rgba(226,60,40,0)'); vg.addColorStop(1, `rgba(226,60,40,${0.42 * danger})`);
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, PLAY_R, H);
+  }
 
   if (S.state === 'power') {
     meter(330, 128, 420, S.power, 'CAST POWER — gold zone flies farthest',
@@ -533,19 +675,78 @@ function draw() {
     ctx.fillText(S.message, 500, 96); ctx.globalAlpha = 1;
   }
   if (S.state === 'title') {
-    ctx.fillStyle = 'rgba(12,9,34,.45)'; ctx.fillRect(0, 0, PLAY_R, H);
+    ctx.fillStyle = 'rgba(12,9,34,.34)'; ctx.fillRect(0, 0, PLAY_R, H);
+    // strings of festival lanterns sagging across the top of the frame
+    for (const [y0, sag, n] of [[6, 74, 9], [-16, 52, 7]]) {
+      ctx.strokeStyle = 'rgba(24,16,48,.85)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(-10, y0);
+      ctx.quadraticCurveTo(PLAY_R / 2, y0 + sag * 2, PLAY_R + 10, y0); ctx.stroke();
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        const lx = lerp(-10, PLAY_R + 10, t);
+        const ly = y0 + sag * 2 * 2 * t * (1 - t) + 16;
+        const sway = Math.sin(S.t * 1.7 + i * 1.3 + y0) * 4;
+        const hues = ['#ffb35c', '#ff8a7a', '#ffd24d', '#ff9ecf'];
+        ctx.save(); ctx.translate(lx + sway, ly);
+        ctx.shadowColor = hues[i % 4]; ctx.shadowBlur = 26;
+        ctx.fillStyle = hues[i % 4];
+        ctx.beginPath(); ctx.ellipse(0, 0, 15, 19, 0, 0, 7); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(120,50,20,.55)'; ctx.lineWidth = 1.6;
+        for (const rx of [-8, 0, 8]) { ctx.beginPath(); ctx.ellipse(rx * 0.55, 0, 7, 19, 0, 0, 7); ctx.stroke(); }
+        ctx.fillStyle = '#5a3200'; ctx.fillRect(-6, -23, 12, 5); ctx.fillRect(-6, 18, 12, 5);
+        ctx.strokeStyle = '#e2543e'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(0, 23); ctx.lineTo(Math.sin(S.t * 3 + i) * 4, 38); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // fireflies drifting over the dock
+    ctx.fillStyle = 'rgba(255,230,150,.9)';
+    for (let i = 0; i < 26; i++) {
+      const fx = 60 + ((i * 167 + Math.sin(S.t * 0.5 + i) * 30 + 900) % 880);
+      const fy = 300 + ((i * 89) % 320) + Math.sin(S.t * 1.4 + i * 2.2) * 14;
+      ctx.globalAlpha = 0.25 + 0.65 * Math.abs(Math.sin(S.t * 1.8 + i * 1.7));
+      ctx.beginPath(); ctx.arc(fx, fy, 2.4, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
-    ctx.font = 'bold 92px Georgia'; ctx.strokeStyle = 'rgba(20,14,50,.95)'; ctx.lineWidth = 10;
-    ctx.strokeText('Lantern Tide', 500, 238); ctx.fillStyle = '#ffd996';
-    ctx.fillText('Lantern Tide', 500, 238);
-    ctx.font = '26px Georgia'; ctx.fillStyle = '#f6ead2';
-    ctx.fillText('One dusk. One lantern. The Moon Koi is rising.', 500, 292);
-    ctx.font = '21px Georgia';
-    ctx.fillText('Cast far, sink the lure deep, strike on the ❗,', 500, 560);
-    ctx.fillText('then reel gently — keep the tension in the green.', 500, 592);
-    ctx.fillText('Earn 500 coins or land the Moon Koi before night.', 500, 624);
-    ctx.font = 'bold 28px Georgia'; ctx.fillStyle = '#ffd24d';
-    if (Math.sin(S.t * 3.4) > -0.25) ctx.fillText('Click or press Space to fish', 500, 696);
+    ctx.font = 'bold 104px Georgia';
+    ctx.strokeStyle = 'rgba(24,14,54,.96)'; ctx.lineWidth = 13;
+    ctx.strokeText('Lantern Tide', 500, 246);
+    const titleG = ctx.createLinearGradient(0, 150, 0, 252);
+    titleG.addColorStop(0, '#fff3c4'); titleG.addColorStop(0.55, '#ffd996'); titleG.addColorStop(1, '#ff9e57');
+    ctx.save(); ctx.shadowColor = 'rgba(255,170,80,.85)'; ctx.shadowBlur = 34;
+    ctx.fillStyle = titleG; ctx.fillText('Lantern Tide', 500, 246); ctx.restore();
+    ctx.font = 'italic 29px Georgia'; ctx.fillStyle = '#fdf3da';
+    ctx.strokeStyle = 'rgba(24,14,54,.9)'; ctx.lineWidth = 5;
+    ctx.strokeText('One dusk. One lantern. The Moon Koi is rising.', 500, 298);
+    ctx.fillText('One dusk. One lantern. The Moon Koi is rising.', 500, 298);
+    // how-to panel
+    ctx.fillStyle = 'rgba(16,12,42,.78)'; rounded(252, 516, 496, 128, 16); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,150,.55)'; ctx.lineWidth = 1.6; rounded(252, 516, 496, 128, 16); ctx.stroke();
+    ctx.font = '22px Georgia'; ctx.fillStyle = '#f6ead2';
+    ctx.fillText('🎯 Cast far · sink the lure deep · strike on the ❗', 500, 554);
+    ctx.fillText('🎣 Reel gently — keep the tension in the green', 500, 588);
+    ctx.fillText('🏮 Earn 500 coins or land the Moon Koi before night', 500, 622);
+    // tonight's catch: species value strip along the bottom
+    ctx.fillStyle = 'rgba(16,12,42,.62)'; rounded(96, 656, 808, 118, 16); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,150,.4)'; ctx.lineWidth = 1.4; rounded(96, 656, 808, 118, 16); ctx.stroke();
+    ctx.font = 'bold 16px Georgia'; ctx.fillStyle = 'rgba(246,234,210,.92)';
+    ctx.fillText('— TONIGHT’S CATCH —', 500, 682);
+    SPECIES.forEach((sp, i) => {
+      const cx = 158 + i * 114;
+      ctx.font = '30px Georgia'; ctx.fillText(sp.emoji, cx, 716);
+      ctx.font = 'bold 15px Georgia'; ctx.fillStyle = '#ffd996';
+      ctx.fillText(`${sp.value}🪙`, cx, 740);
+      ctx.font = '13px Georgia'; ctx.fillStyle = 'rgba(246,234,210,.9)';
+      ctx.fillText(sp.name, cx, 760);
+    });
+    ctx.font = 'bold 30px Georgia'; ctx.fillStyle = '#ffd24d';
+    ctx.strokeStyle = 'rgba(24,14,54,.9)'; ctx.lineWidth = 6;
+    if (shot || Math.sin(S.t * 3.4) > -0.25) {
+      ctx.strokeText('▶ Click or press Space to fish', 500, 478);
+      ctx.fillText('▶ Click or press Space to fish', 500, 478);
+    }
   }
 }
 
@@ -562,7 +763,9 @@ if (shot === 'cast') {
   hookFish(bass); S.tension = 0.58; S.distance = 0.46; refreshHud();
 } else if (shot === 'catch') {
   reset(); S.coins = 375; S.caught = 9; S.state = 'card'; refreshHud();
-  showCard('✨ Golden Carp!', '1.4 kg · sold for <b>148 coins</b>.<br>The lantern glows a little brighter.');
+  celebrate(212, WATER_Y - 44, true);
+  S.floaters.push({ x: 170, y: WATER_Y - 118, text: '+148 🪙', life: 9, size: 42 });
+  showCard('✨ Golden Carp!', '⭐⭐⭐⭐⭐<br>1.4 kg · sold for <b>148 coins</b>.<br>The lantern glows a little brighter.');
 }
 refreshHud();
 
