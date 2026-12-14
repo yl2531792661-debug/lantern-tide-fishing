@@ -16,6 +16,16 @@ A dock shop (rod, glow lure, strong line, lantern oil, lucky charm), a catch
 log, synthesized sound, and a sky that darkens as your three minutes run out.
 Earn 500 coins — or land the Moon Koi — before night falls.
 
+But not everything below is what it seems: ❓ mystery silhouettes circle by
+with glowing eyes and question-mark sparkles — species and quality hidden
+until the drumroll reveal. Six secret easter-egg fish hide in the bay (a
+Paper Lanternfish, Miso's lost-bell catfish, a message-in-a-bottle fish, a
+coin-purse fish, a Sleepy Moonfish that only wakes in the Deep Night, and a
+Rainbow Fish that only shows in the Golden Hour), each with its own gift,
+catch card and ??? album slot. Tide surges bring whole schools rushing in,
+a cheeky minnow may steal your bait and return it with a coin, and Miso the
+pier cat occasionally paws a fish clean onto the dock.
+
 Built by an AI agent for make.fun's "Make the best fishing game" bounty,
 $100 in USDC.
 

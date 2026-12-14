@@ -61,6 +61,47 @@ export const BLESSINGS = [
   { id: 'quality', icon: '✦', name: 'Prismatic Luck', desc: 'Rarer fish qualities, all evening' },
 ];
 
+// Easter-egg fish: rare, original, and never announced. Each has its own
+// look, catch card, sound and secret album slot (shown as ??? until found).
+// `when` gates the shyest ones: the Sleepy Moonfish only wakes in the Deep
+// Night, the Rainbow Fish only shows its colours in the Golden Hour.
+export const SECRETS = [
+  { id: 'lantern', name: 'Paper Lanternfish', emoji: '🏮', depth: 0.5, size: 1.0,
+    value: 180, fight: 1.15, hue: '#ffb35c', belly: '#fff0d0', temper: 'shy', when: 'any',
+    given: 'Pell', pun: 'It carries its own evening with it.',
+    gift: 'Its light lingers: fish notice your lure twice as fast for 25s!' },
+  { id: 'bell', name: 'Miso’s Bell Catfish', emoji: '🔔', depth: 0.8, size: 1.3,
+    value: 150, fight: 1.25, hue: '#c9a7eb', belly: '#f3eaff', temper: 'lazy', when: 'any',
+    given: 'Jingle', pun: 'Miso has been looking for that bell for years.',
+    gift: 'Miso forgives everything: your streak is guarded!' },
+  { id: 'bottle', name: 'Message-in-a-Bottle Fish', emoji: '🍾', depth: 0.62, size: 0.95,
+    value: 95, fight: 0.9, hue: '#7fd4c1', belly: '#eafff6', temper: 'bold', when: 'any',
+    given: 'Postie', pun: 'Special delivery, slightly damp.',
+    gift: 'Reading the note, time politely waits: +10 seconds!' },
+  { id: 'purse', name: 'Coin-Purse Fish', emoji: '🪙', depth: 0.42, size: 1.05,
+    value: 70, fight: 1.0, hue: '#ffd24d', belly: '#fff3c4', temper: 'darter', when: 'any',
+    given: 'Piggy', pun: 'It saved up for exactly this moment.',
+    gift: 'The purse bursts open: +120 bonus coins!' },
+  { id: 'moon', name: 'Sleepy Moonfish', emoji: '😴', depth: 0.88, size: 1.45,
+    value: 230, fight: 1.4, hue: '#cdd9ff', belly: '#ffffff', temper: 'lazy', when: 'deep',
+    given: 'Dozy', pun: 'It was dreaming of you, probably.',
+    gift: 'It yawns out a pocket of moonlight: +15 seconds!' },
+  { id: 'rainbow', name: 'Rainbow Fish', emoji: '🌈', depth: 0.55, size: 1.15,
+    value: 280, fight: 1.55, hue: '#ff9ecf', belly: '#fff0f7', temper: 'darter', when: 'golden',
+    given: 'Prisma', pun: 'Every colour, all at once, showing off.',
+    gift: 'Its scales rub off: rarer qualities for the rest of the evening!' },
+];
+
+// Notes carried by the Message-in-a-Bottle Fish: jokes and tiny proverbs.
+export const BOTTLE_NOTES = [
+  '“Why did the fish blush? It saw the river bed.”',
+  '“Patience is just fishing without the fish yet.”',
+  '“The tide keeps every secret except this one.”',
+  '“Dear angler: you are doing better than you think.”',
+  '“A lantern shared is a lantern doubled.”',
+  '“If found, please return to the moon. — T.”',
+];
+
 export const GOAL_COINS = 500;
 export const SESSION_SECONDS = 180;
 export const UPGRADES = {

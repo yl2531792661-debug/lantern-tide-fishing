@@ -53,7 +53,22 @@ body {
 #album .cell.got { border-color: rgba(255,205,120,.75); background: rgba(255,190,90,.16); }
 #album .cell.got .ic { filter: none; opacity: 1; }
 #album .cell.got .kg { color: #ffd996; font-weight: bold; }
-#album-count { color: #ffd24d; letter-spacing: 0; }
+#album-count, #secret-count { color: #ffd24d; letter-spacing: 0; }
+#album-wrap h3 { letter-spacing: 1px; font-size: 13px; white-space: nowrap; }
+/* Secret album slots: ??? until an easter-egg fish is landed. */
+#album-secrets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 4px; }
+#album-secrets .cell {
+  text-align: center; padding: 2px 0 1px; border-radius: 8px;
+  background: rgba(160,120,255,.1); border: 1px dashed rgba(190,160,255,.45);
+}
+#album-secrets .cell .ic { font-size: 16px; line-height: 1.15; color: #cdbcf5; font-weight: bold; }
+#album-secrets .cell .kg { font-size: 9.5px; color: rgba(246,234,210,.7); }
+#album-secrets .cell.got {
+  border: 1.5px solid rgba(255,205,120,.85); background: rgba(255,190,90,.2);
+  box-shadow: 0 0 10px rgba(255,190,90,.4);
+}
+#album-secrets .cell.got .ic { color: inherit; }
+#album-secrets .cell.got .kg { color: #ffd996; font-weight: bold; }
 #shop button {
   display: block; width: 100%; text-align: left; margin: 0 0 5px;
   background: linear-gradient(180deg, rgba(255,214,150,.16), rgba(255,214,150,.07));

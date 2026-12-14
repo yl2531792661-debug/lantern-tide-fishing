@@ -65,6 +65,27 @@ export const sfx = {
   },
   record() { [1046, 1318, 1568].forEach((n, i) => tone(n, 0.32, 'triangle', 0.11, null, i * 0.09)); },
   meow() { tone(720, 0.22, 'sine', 0.05, 980); tone(980, 0.18, 'sine', 0.04, 640, 0.16); },
+  // A rolling drumroll while a mystery fish is on the line…
+  drumroll() {
+    for (let i = 0; i < 14; i++) {
+      setTimeout(() => noise(0.05, 0.05 + i * 0.006, 1400), i * 85);
+    }
+  },
+  // …and the confetti fanfare when the ??? is finally revealed.
+  reveal() {
+    [523, 659, 784, 1046, 1318, 1568].forEach((n, i) => tone(n, 0.42, 'triangle', 0.12, null, i * 0.09));
+    noise(0.5, 0.07, 3600);
+  },
+  // Each easter-egg fish gets its own little chime.
+  secret(kind) {
+    const tunes = {
+      lantern: [880, 1108, 1318], bell: [2093, 2637, 2093],
+      bottle: [659, 880, 659, 988], purse: [1568, 2093, 1568, 2093, 2637],
+      moon: [587, 740, 880], rainbow: [784, 988, 1174, 1568, 1975],
+    };
+    (tunes[kind] || tunes.lantern).forEach((n, i) => tone(n, 0.36, 'sine', 0.11, null, i * 0.13));
+  },
+  jump() { noise(0.22, 0.1, 900); tone(520, 0.2, 'sine', 0.06, 1040); },
   win() { [523, 659, 784, 1046, 1318].forEach((n, i) => tone(n, 0.45, 'triangle', 0.12, null, i * 0.16)); },
   lose() { [392, 330, 262].forEach((n, i) => tone(n, 0.4, 'sine', 0.1, null, i * 0.2)); },
 };
