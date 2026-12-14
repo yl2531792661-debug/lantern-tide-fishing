@@ -37,6 +37,30 @@ export const CUSTOMERS = [
   'the ferry captain', 'Grandma Sorrel',
 ];
 
+// One-line story beats for each customer (visual-novel flavour): a plea when
+// they order, and a thank-you when you serve them.
+export const CUSTOMER_LINES = {
+  'Old Wen the noodle man': ['“Broth is ready. It only lacks a hero.”', '“Ah — the soup sings tonight!”'],
+  'Auntie Pearl': ['“For my granddaughter’s birthday supper, dear.”', '“She’ll remember this meal forever.”'],
+  'the lighthouse keeper': ['“Forty years I’ve watched this bay. Feed an old light?”', '“The beam burns brighter tonight.”'],
+  'two hungry twins': ['“We split everything. Even wishes.”', '“Best. Evening. Ever!”'],
+  'a travelling poet': ['“I trade verses for supper. One fish, one poem.”', '“‘Lanterns lean to hear the tide…’ — yours.”'],
+  'Miso the cat (again)': ['Miso stares. Miso has always stared.', 'Miso purrs. The pier is at peace.'],
+  'the ferry captain': ['“Last crossing at moonrise. Make it a feast.”', '“Crew eats like captains tonight!”'],
+  'Grandma Sorrel': ['“My late husband swore by this pier, you know.”', '“He’d have tipped his hat to you.”'],
+};
+
+// Roguelite blessings: every few catches the lantern offers a choice of
+// three. Pick one; it shapes the rest of your evening.
+export const BLESSINGS = [
+  { id: 'time', icon: '🕯️', name: 'Longer Dusk', desc: '+20 seconds of evening light' },
+  { id: 'value', icon: '🏮', name: 'Lantern’s Favour', desc: '+15% catch value, all evening' },
+  { id: 'window', icon: '🎯', name: 'Patient Hands', desc: 'Bite windows last 40% longer' },
+  { id: 'shield', icon: '🐱', name: 'Miso’s Guard', desc: 'Your next lost streak is forgiven' },
+  { id: 'coins', icon: '🪙', name: 'Tide’s Tithe', desc: '+60 coins, right now' },
+  { id: 'quality', icon: '✦', name: 'Prismatic Luck', desc: 'Rarer fish qualities, all evening' },
+];
+
 export const GOAL_COINS = 500;
 export const SESSION_SECONDS = 180;
 export const UPGRADES = {

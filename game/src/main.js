@@ -2,7 +2,7 @@
 // Earn 500 coins or land the legendary Moon Koi to win the evening. Chain
 // catches into a streak for bonus coins, finish the quest chain to decorate
 // the pier, watch the weather turn, and make the Golden Hour count double.
-import { SPECIES, GOAL_COINS, SESSION_SECONDS, UPGRADES, QUESTS, FISH_NAMES, QUALITIES, CUSTOMERS } from './config.js';
+import { SPECIES, GOAL_COINS, SESSION_SECONDS, UPGRADES, QUESTS, FISH_NAMES, QUALITIES, CUSTOMERS, CUSTOMER_LINES, BLESSINGS } from './config.js';
 import { sfx, setMuted, isMuted } from './audio.js';
 
 const W = 1280, H = 800, WATER_Y = 330, FLOOR_Y = 764;
@@ -15,6 +15,64 @@ let seed = Number(params.get('seed') || 7);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const easeOut = (t) => 1 - (1 - t) * (1 - t) * (1 - t);
+
+// Pre-rendered soft glow sprite: one radial falloff, tinted per use via
+// globalCompositeOperation-free layering. Cheaper and softer than shadowBlur
+// for the many lanterns, fireflies and halos in the scene.
+const glowSprite = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,.55)');
+  grad.addColorStop(0.6, 'rgba(255,255,255,.16)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  return c;
+})();
+const tintCache = {};
+function glow(x, y, r, color, alpha) {
+  // Tint the white sprite once per colour, then blit it scaled.
+  if (!tintCache[color]) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d');
+    g.drawImage(glowSprite, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color; g.fillRect(0, 0, 128, 128);
+    tintCache[color] = c;
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(tintCache[color], x - r, y - r, r * 2, r * 2);
+  ctx.restore();
+}
+
+// The signature lantern: one drawing used for the pier lamp, bunting,
+// boat rigging, title logo and blessing cards, so the motif reads as
+// "Lantern Tide" at a glance. Ribbed paper body, warm core, red tassel.
+function drawLantern(x, y, s, hue, sway = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(sway);
+  glow(0, 0, 46 * s, hue, 0.5);
+  const body = ctx.createRadialGradient(-4 * s, -6 * s, 2, 0, 0, 20 * s);
+  body.addColorStop(0, '#fff6da'); body.addColorStop(0.45, hue); body.addColorStop(1, 'rgba(160,70,30,.92)');
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(0, 0, 15 * s, 19 * s, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,50,20,.5)'; ctx.lineWidth = 1.4 * s;
+  for (const rx of [-0.62, -0.3, 0, 0.3, 0.62]) {
+    ctx.beginPath(); ctx.ellipse(rx * 15 * s, 0, Math.max(1.5, (1 - Math.abs(rx)) * 8 * s), 19 * s, 0, 0, 7); ctx.stroke();
+  }
+  // rim light on the lit side
+  ctx.strokeStyle = 'rgba(255,246,218,.85)'; ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.ellipse(0, 0, 15 * s, 19 * s, 0, Math.PI * 1.08, Math.PI * 1.62); ctx.stroke();
+  ctx.fillStyle = '#5a3200';
+  ctx.fillRect(-6 * s, -23 * s, 12 * s, 5 * s); ctx.fillRect(-6 * s, 18 * s, 12 * s, 5 * s);
+  ctx.strokeStyle = '#e2543e'; ctx.lineWidth = 2.4 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 23 * s);
+  ctx.quadraticCurveTo(Math.sin(S.t * 3 + x) * 3 * s, 31 * s, Math.sin(S.t * 3 + x + 1) * 4 * s, 38 * s); ctx.stroke();
+  ctx.restore();
+}
 
 const WEATHERS = [
   { kind: 'calm', icon: '🍃', label: 'Calm', wind: 0, note: 'The air stills. Perfect casting weather.' },
@@ -44,11 +102,15 @@ const S = {
   album: {}, boat: { x: 430 }, catPaw: 0, slowmo: 0, pendingWin: false,
   // Tonight's Special order, the Deep Night dread phase, collection reward.
   order: null, ordersDone: 0, deepNight: false, umbralCaught: 0, albumRewarded: false,
+  // Roguelite blessings, postcard casts, Miso's tide gifts.
+  blessing: null, blessingsTaken: 0, favourPct: 0, patientHands: false,
+  streakShield: false, prismaticLuck: false, postcard: false, giftTimer: 42,
 };
 
 function rollQuality() {
   // Golden Hour and the lucky charm tilt the odds toward rarer qualities.
-  const boost = (S.golden.active ? 1.8 : 1) * (S.upgrades.charm ? 1.5 : 1);
+  const boost = (S.golden.active ? 1.8 : 1) * (S.upgrades.charm ? 1.5 : 1)
+    * (S.prismaticLuck ? 1.9 : 1);
   let roll = rnd();
   for (let i = QUALITIES.length - 1; i > 0; i--) {
     if (roll < QUALITIES[i].chance * boost) return QUALITIES[i];
@@ -147,6 +209,7 @@ function refreshHud() {
   el('quest').classList.toggle('done', !q);
   el('order').innerHTML = S.order
     ? `🍜 Tonight’s Special: ${S.order.emoji} <b>${S.order.species}</b> for ${S.order.customer} · bonus <b>+${S.order.bonus}🪙</b>`
+      + `<br><span class="quote">${(CUSTOMER_LINES[S.order.customer] || [''])[0]}</span>`
     : '🍜 The stall is closed for tonight.';
   for (const key of Object.keys(UPGRADES)) {
     const btn = el(`buy-${key}`);
@@ -177,6 +240,8 @@ function reset() {
     hooked: null, interested: null, ended: false,
     catPaw: 0, slowmo: 0, pendingWin: false,
     ordersDone: 0, deepNight: false, umbralCaught: 0,
+    blessing: null, blessingsTaken: 0, favourPct: 0, patientHands: false,
+    streakShield: false, prismaticLuck: false, postcard: false, giftTimer: 42,
   });
   newOrder();
   S.fish = []; for (let i = 0; i < 11; i++) S.fish.push(spawnFish());
@@ -200,6 +265,10 @@ function cast() {
   S.lure.x = 292; S.lure.y = WATER_Y - 168;
   const windPush = weather().kind === 'breeze' ? S.weather.windDir * 46 : 0;
   S.lure.vx = Math.cos(-0.72) * speed + windPush; S.lure.vy = Math.sin(-0.72) * speed;
+  // A gold-zone cast is a "postcard cast" (photography-game composition
+  // bonus): land a fish from it and the pier pays 12% more for the story.
+  S.postcard = S.power >= 0.74 && S.power <= 0.9;
+  if (S.postcard) S.floaters.push({ x: 430, y: 150, text: '📸 Postcard cast!', life: 1.6, size: 28 });
   S.state = 'cast'; sfx.cast();
   hint('The lure flies… then use <b>↑ ↓</b> to set its depth and tap <b>Space</b> to jig it.');
 }
@@ -255,6 +324,12 @@ function hookFish(fish) {
 }
 
 function breakStreak() {
+  if (S.streakShield && S.streak >= 2) {
+    S.streakShield = false;
+    say('🐱 Miso guards your streak!');
+    S.floaters.push({ x: 240, y: WATER_Y - 190, text: '🐱 streak saved!', life: 2, size: 30 });
+    refreshHud(); return;
+  }
   if (S.streak >= 2) say(`Streak ×${S.streak} lost…`);
   S.streak = 0; refreshHud();
 }
@@ -301,11 +376,16 @@ function landFish() {
   if (fish.umbral) S.umbralCaught += 1;
   // Tonight's Special: the right species for the waiting customer pays extra.
   const orderBonus = S.order && S.order.species === sp.name ? S.order.bonus : 0;
+  const postcardPct = S.postcard ? 12 : 0;
   const value = Math.round(base * quality.mult * umbralMult
-    * (1 + (streakPct + charmPct) / 100) * goldenMult) + perfectBonus + orderBonus;
+    * (1 + (streakPct + charmPct + S.favourPct + postcardPct) / 100) * goldenMult)
+    + perfectBonus + orderBonus;
+  S.postcard = false;
   if (orderBonus) {
     S.ordersDone += 1;
     S.floaters.push({ x: 500, y: 150, text: `🍜 Order served! +${orderBonus} 🪙`, life: 2.4, size: 32 });
+    const thanks = (CUSTOMER_LINES[S.order.customer] || [])[1];
+    if (thanks) say(thanks);
     sfx.quest(); newOrder();
   }
   S.coins += value; S.caught += 1;
@@ -335,6 +415,8 @@ function landFish() {
     goldenMult > 1 ? '✨ Golden Hour ×2' : '',
     charmPct ? '🍀 charm +20%' : '',
     perfectBonus ? '🎯 perfect +8' : '',
+    postcardPct ? '📸 postcard cast +12%' : '',
+    S.favourPct ? `🏮 lantern’s favour +${S.favourPct}%` : '',
     orderBonus ? `🍜 special order +${orderBonus}` : '',
   ].filter(Boolean).join(' · ');
   // A groan-worthy pun for every species, trophy-card style.
@@ -389,11 +471,45 @@ function endGame(won) {
   if (won) sfx.win(); else sfx.lose();
 }
 
+// Every fourth catch, the pier lantern offers a roguelite choice of three
+// blessings. Time holds still while you choose (keys 1/2/3 or click).
+function offerBlessing() {
+  const pool = [...BLESSINGS];
+  const picks = [];
+  while (picks.length < 3) picks.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+  S.blessing = { picks, t: 0 };
+  S.state = 'blessing';
+  hint('🏮 The lantern offers a blessing — press <b>1</b>, <b>2</b> or <b>3</b> (or click).');
+  sfx.golden();
+}
+
+function chooseBlessing(i) {
+  if (S.state !== 'blessing' || !S.blessing) return;
+  const b = S.blessing.picks[i];
+  if (!b) return;
+  S.blessing = null; S.blessingsTaken += 1;
+  if (b.id === 'time') S.timeLeft += 20;
+  else if (b.id === 'value') S.favourPct += 15;
+  else if (b.id === 'window') S.patientHands = true;
+  else if (b.id === 'shield') S.streakShield = true;
+  else if (b.id === 'coins') S.coins += 60;
+  else if (b.id === 'quality') S.prismaticLuck = true;
+  S.state = 'aim';
+  banner(`${b.icon} ${b.name}`, b.desc);
+  sfx.quest(); celebrate(146, WATER_Y - 80, false);
+  hint('Cast again! <b>Space</b> starts the meter.');
+  refreshHud();
+}
+
 function press() {
   if (S.state === 'title') { reset(); return; }
+  if (S.state === 'blessing') return; // choose with 1/2/3 or a click
   if (S.state === 'card') {
     if (S.pendingWin) { S.pendingWin = false; endGame(true); return; }
     el('card').hidden = true; el('card').classList.remove('legendary');
+    if (S.caught > 0 && S.caught % 4 === 0 && S.blessingsTaken < S.caught / 4) {
+      offerBlessing(); return;
+    }
     S.state = 'aim'; hint('Cast again! <b>Space</b> starts the meter.'); return;
   }
   if (S.state === 'aim') startCastMeter();
@@ -403,10 +519,25 @@ function press() {
     if (S.interested && S.biteWindow > 0) hookFish(S.interested);
   }
 }
-canvas.addEventListener('pointerdown', () => { S.reelHeld = true; press(); });
+canvas.addEventListener('pointerdown', (e) => {
+  if (S.state === 'blessing') {
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (W / rect.width);
+    const my = (e.clientY - rect.top) * (H / rect.height);
+    for (let i = 0; i < 3; i++) {
+      const bx = 500 + (i - 1) * 252;
+      if (Math.abs(mx - bx) < 116 && my > 318 && my < 560) { chooseBlessing(i); return; }
+    }
+    return;
+  }
+  S.reelHeld = true; press();
+});
 window.addEventListener('pointerup', () => { S.reelHeld = false; });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) { S.reelHeld = true; press(); } }
+  if (e.code === 'Digit1') chooseBlessing(0);
+  if (e.code === 'Digit2') chooseBlessing(1);
+  if (e.code === 'Digit3') chooseBlessing(2);
   if (e.code === 'KeyR') reset();
   if (e.code === 'KeyM') { setMuted(!isMuted()); say(isMuted() ? 'Sound off' : 'Sound on'); }
   S.keys = S.keys || {}; S.keys[e.code] = true;
@@ -448,8 +579,19 @@ function update(dt) {
     if (m.x > 1000) m.x = -10; if (m.x < -20) m.x = 990;
     m.y = clamp(m.y, 40, 560);
   }
-  if (!['title', 'over', 'card'].includes(S.state)) {
+  if (S.blessing) S.blessing.t += dt;
+  if (!['title', 'over', 'card', 'blessing'].includes(S.state)) {
     S.timeLeft -= dt;
+    // Miso's tide gift (idle-game flavour): now and then the cat pads over
+    // with something shiny the tide left behind.
+    S.giftTimer -= dt;
+    if (S.giftTimer <= 0) {
+      S.giftTimer = 38 + rnd() * 22;
+      const gift = 8 + Math.floor(rnd() * 14);
+      S.coins += gift; S.catPaw = 1.6;
+      S.floaters.push({ x: 196, y: WATER_Y - 150, text: `🐱 Miso’s tide gift +${gift} 🪙`, life: 2.4, size: 27 });
+      sfx.coin(); refreshHud();
+    }
     if (S.timeLeft <= 0) { S.timeLeft = 0; endGame(S.coins >= GOAL_COINS); }
     // Weather turns every half-minute or so, each with its own mood.
     S.weather.timer -= dt;
@@ -516,7 +658,8 @@ function update(dt) {
         if (f.curiosity >= 1 && !S.interested) {
           S.interested = f;
           S.biteWindowMax = { darter: 0.8, shy: 0.95, fighter: 1.15, bold: 1.3, lazy: 1.5 }[f.sp.temper]
-            * (weather().kind === 'mist' ? 1.3 : 1);
+            * (weather().kind === 'mist' ? 1.3 : 1)
+            * (S.patientHands ? 1.4 : 1);
           S.biteWindow = S.biteWindowMax; sfx.bite();
           hint('❗ A bite! Press <b>Space</b> now — instant strike = Perfect!');
         }
@@ -631,9 +774,8 @@ function drawSky() {
   ctx.globalAlpha = 1;
   // low sun with halo, sinking as time passes
   const sunY = 250 + dusk * 66;
-  const halo = ctx.createRadialGradient(740, sunY, 8, 740, sunY, 190);
-  halo.addColorStop(0, 'rgba(255,205,120,.85)'); halo.addColorStop(1, 'rgba(255,160,90,0)');
-  ctx.fillStyle = halo; ctx.fillRect(500, 20, 480, 320);
+  glow(740, sunY, 240, '#ffab5e', 0.75);
+  glow(740, sunY, 110, '#ffd98a', 0.8);
   const sunG = ctx.createRadialGradient(740, sunY - 12, 6, 740, sunY, 54);
   sunG.addColorStop(0, '#fff3c4'); sunG.addColorStop(0.7, '#ffd98a'); sunG.addColorStop(1, '#ffab5e');
   ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(740, sunY, 52, 0, 7); ctx.fill();
@@ -654,13 +796,28 @@ function drawSky() {
     ctx.moveTo(bx - 11, by + flap); ctx.quadraticCurveTo(bx - 3, by - 4, bx, by);
     ctx.quadraticCurveTo(bx + 3, by - 4, bx + 11, by + flap); ctx.stroke();
   }
-  // mountain silhouettes, two parallax layers
-  for (const [base, amp, color] of [[WATER_Y, 120, '#4a356e'], [WATER_Y, 74, '#33255c']]) {
+  // mountain silhouettes, three parallax layers with atmospheric haze
+  // between them and a warm rim where the sun kisses the ridge
+  for (const [base, amp, color, haze] of [
+    [WATER_Y, 152, '#5d4484', 0.34], [WATER_Y, 118, '#46336e', 0.2], [WATER_Y, 74, '#2e2154', 0],
+  ]) {
     ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, base);
-    for (let x = 0; x <= PLAY_R + 40; x += 40) {
-      ctx.lineTo(x, base - amp * (0.45 + 0.55 * Math.abs(Math.sin(x * 0.011 + amp))));
+    const ridge = [];
+    for (let x = 0; x <= PLAY_R + 40; x += 32) {
+      const y = base - amp * (0.45 + 0.55 * Math.abs(Math.sin(x * 0.011 + amp)));
+      ridge.push([x, y]); ctx.lineTo(x, y);
     }
     ctx.lineTo(PLAY_R + 40, base); ctx.closePath(); ctx.fill();
+    if (haze) {
+      const hg = ctx.createLinearGradient(0, base - amp, 0, base);
+      hg.addColorStop(0, `rgba(255,180,150,${haze * 0.5})`);
+      hg.addColorStop(1, `rgba(255,170,140,${haze})`);
+      ctx.fillStyle = hg; ctx.fillRect(0, base - amp, PLAY_R + 40, amp);
+    }
+    ctx.strokeStyle = 'rgba(255,190,130,.4)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ridge.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.stroke();
   }
   // a pagoda silhouette on the far ridge, windows lit for the evening
   ctx.fillStyle = '#241a4a';
@@ -736,9 +893,17 @@ function drawSky() {
 
 function drawWater() {
   const g = ctx.createLinearGradient(0, WATER_Y, 0, H);
-  g.addColorStop(0, '#3d87a3'); g.addColorStop(0.3, '#25607f');
-  g.addColorStop(0.65, '#173d63'); g.addColorStop(1, '#0b1e3d');
+  g.addColorStop(0, '#4b9bb5'); g.addColorStop(0.18, '#2f7396');
+  g.addColorStop(0.45, '#1d4f78'); g.addColorStop(0.75, '#12325c');
+  g.addColorStop(1, '#081a38');
   ctx.fillStyle = g; ctx.fillRect(0, WATER_Y, PLAY_R + 40, H - WATER_Y);
+  // glassy surface line where sky meets water, brightest under the sun
+  const surf = ctx.createLinearGradient(0, 0, PLAY_R, 0);
+  surf.addColorStop(0, 'rgba(255,220,170,.25)');
+  surf.addColorStop(0.72, 'rgba(255,236,200,.95)');
+  surf.addColorStop(1, 'rgba(255,220,170,.3)');
+  ctx.fillStyle = surf; ctx.fillRect(0, WATER_Y - 1.5, PLAY_R + 40, 3);
+  glow(740, WATER_Y + 6, 180, '#ffb35c', 0.35);
   // warm sunset wash bleeding into the top of the water
   const wash = ctx.createLinearGradient(0, WATER_Y, 0, WATER_Y + 130);
   wash.addColorStop(0, 'rgba(255,160,90,.34)'); wash.addColorStop(1, 'rgba(255,160,90,0)');
@@ -837,10 +1002,7 @@ function drawBoat() {
   // three paper lanterns along the rigging, glowing against the dusk
   for (const [lx, ly] of [[-34, -30], [0, -80], [38, -34]]) {
     const sway = Math.sin(S.t * 1.6 + lx) * 2.5;
-    ctx.save(); ctx.shadowColor = '#ffb35c'; ctx.shadowBlur = 18;
-    ctx.fillStyle = '#ffb35c';
-    ctx.beginPath(); ctx.ellipse(bx + lx + sway, by + ly, 7, 9, 0, 0, 7); ctx.fill();
-    ctx.restore();
+    drawLantern(bx + lx + sway, by + ly, 0.46, '#ffb35c', Math.sin(S.t * 1.6 + lx) * 0.08);
     // shimmering reflection under each lantern
     for (let i = 0; i < 5; i++) {
       ctx.globalAlpha = 0.3 - i * 0.05;
@@ -914,18 +1076,32 @@ function drawFish(f) {
   }
   const hue = f.umbral ? '#14102e' : f.sp.hue;
   const belly = f.umbral ? '#241b4a' : f.sp.belly;
-  // tail
-  ctx.fillStyle = hue;
+  // tail, translucent at the trailing edge like real fin membrane
+  const tailG = ctx.createLinearGradient(-26, 0, -48, 0);
+  tailG.addColorStop(0, hue); tailG.addColorStop(1, 'rgba(255,255,255,.18)');
+  ctx.fillStyle = tailG;
   ctx.beginPath(); ctx.moveTo(-26, 0);
-  ctx.lineTo(-46, -15 + wig * 6); ctx.lineTo(-42, 0); ctx.lineTo(-46, 15 + wig * 6);
+  ctx.quadraticCurveTo(-40, -12 + wig * 6, -47, -16 + wig * 7);
+  ctx.quadraticCurveTo(-41, 0, -47, 16 + wig * 7);
+  ctx.quadraticCurveTo(-40, 12 + wig * 6, -26, 0);
   ctx.closePath(); ctx.fill();
-  // body
+  // body with a three-stop gradient: lit back, flank, pale belly
   const body = ctx.createLinearGradient(0, -18, 0, 18);
-  body.addColorStop(0, hue); body.addColorStop(1, belly);
+  body.addColorStop(0, hue); body.addColorStop(0.55, hue); body.addColorStop(1, belly);
   ctx.fillStyle = body;
   ctx.beginPath(); ctx.ellipse(0, 0, 34, 17, 0, 0, 7); ctx.fill();
-  // fin + stripes
-  ctx.fillStyle = 'rgba(255,255,255,.45)';
+  // warm rim light along the back, as if the lanterns shine through water
+  ctx.strokeStyle = f.umbral ? 'rgba(255,122,77,.55)' : 'rgba(255,236,200,.8)';
+  ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.ellipse(0, 0, 33, 16.4, 0, Math.PI * 1.08, Math.PI * 1.78); ctx.stroke();
+  // soft belly shadow for volume
+  ctx.fillStyle = 'rgba(10,16,48,.18)';
+  ctx.beginPath(); ctx.ellipse(0, 9, 28, 8, 0, 0.15, Math.PI - 0.15); ctx.fill();
+  // gill curve
+  ctx.strokeStyle = 'rgba(30,30,70,.35)'; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(15, 0, 11, -1.1, 1.1); ctx.stroke();
+  // dorsal fin, translucent
+  ctx.fillStyle = 'rgba(255,255,255,.4)';
   ctx.beginPath(); ctx.ellipse(-2, -15, 13, 7, -0.5, 0, 7); ctx.fill();
   ctx.strokeStyle = 'rgba(30,30,70,.28)'; ctx.lineWidth = 4;
   for (const x of [-14, -2, 10]) { ctx.beginPath(); ctx.moveTo(x, -14); ctx.quadraticCurveTo(x + 5, 0, x, 14); ctx.stroke(); }
@@ -998,23 +1174,33 @@ function drawBunting() {
   }
   // two small lanterns at the pier end
   for (const lx of [52, 296]) {
-    const ly = WATER_Y - 196 + Math.sin(S.t * 1.8 + lx) * 2;
-    ctx.save(); ctx.shadowColor = '#ffb35c'; ctx.shadowBlur = 20;
-    ctx.fillStyle = '#ffb35c';
-    ctx.beginPath(); ctx.ellipse(lx, ly + 14, 11, 14, 0, 0, 7); ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = '#5a3200'; ctx.fillRect(lx - 5, ly - 3, 10, 4); ctx.fillRect(lx - 5, ly + 26, 10, 4);
+    const ly = WATER_Y - 182 + Math.sin(S.t * 1.8 + lx) * 2;
+    drawLantern(lx, ly, 0.72, '#ffb35c', Math.sin(S.t * 1.8 + lx) * 0.06);
   }
 }
 
 function drawDockAndFisher() {
   drawBunting();
-  // dock planks and posts
-  ctx.fillStyle = '#5a3d2b'; ctx.fillRect(0, WATER_Y - 14, 322, 16);
-  ctx.fillStyle = '#6e4c34';
-  for (let x = 6; x < 316; x += 42) ctx.fillRect(x, WATER_Y - 14, 36, 5);
-  ctx.fillStyle = '#46301f';
-  for (const x of [36, 150, 286]) ctx.fillRect(x, WATER_Y, 14, 120);
+  // dock planks with wood grain, a lantern-warm top edge and soft shadow
+  ctx.fillStyle = 'rgba(8,10,34,.4)';
+  ctx.beginPath(); ctx.ellipse(160, WATER_Y + 12, 170, 10, 0, 0, 7); ctx.fill();
+  const plankG = ctx.createLinearGradient(0, WATER_Y - 16, 0, WATER_Y + 4);
+  plankG.addColorStop(0, '#7d573a'); plankG.addColorStop(0.35, '#5f4129'); plankG.addColorStop(1, '#3d2817');
+  ctx.fillStyle = plankG; ctx.fillRect(0, WATER_Y - 14, 322, 16);
+  ctx.strokeStyle = 'rgba(40,24,12,.65)'; ctx.lineWidth = 1.4;
+  for (let x = 4; x < 320; x += 40) { ctx.beginPath(); ctx.moveTo(x, WATER_Y - 14); ctx.lineTo(x, WATER_Y + 2); ctx.stroke(); }
+  ctx.strokeStyle = 'rgba(255,214,160,.16)'; ctx.lineWidth = 1;
+  for (let i = 0; i < 22; i++) {
+    const gx = 8 + (i * 61) % 306, gy = WATER_Y - 11 + (i * 7) % 10;
+    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.quadraticCurveTo(gx + 14, gy + 1.5, gx + 30, gy); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,196,120,.75)'; ctx.fillRect(0, WATER_Y - 15.5, 322, 2.2);
+  ctx.fillStyle = '#3a2718';
+  for (const x of [36, 150, 286]) {
+    ctx.fillRect(x, WATER_Y, 14, 120);
+    ctx.fillStyle = 'rgba(255,196,120,.28)'; ctx.fillRect(x, WATER_Y, 3, 120);
+    ctx.fillStyle = '#3a2718';
+  }
   // reeds at the bank
   ctx.strokeStyle = '#2f7a5c'; ctx.lineWidth = 4;
   for (let i = 0; i < 9; i++) {
@@ -1023,6 +1209,10 @@ function drawDockAndFisher() {
     ctx.quadraticCurveTo(x + Math.sin(S.t * 1.4 + i) * 8, WATER_Y - 40, x + Math.sin(S.t * 1.4 + i + 1) * 13, WATER_Y - 76 - (i % 3) * 16);
     ctx.stroke();
   }
+  // soft contact shadows ground the cat and fisher on the planks
+  ctx.fillStyle = 'rgba(10,8,30,.45)';
+  ctx.beginPath(); ctx.ellipse(182, WATER_Y - 12, 30, 6, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(240, WATER_Y - 12, 36, 7, 0, 0, 7); ctx.fill();
   drawCat();
   // fisher silhouette with lantern
   const fx = 238, fy = WATER_Y - 14;
@@ -1043,16 +1233,17 @@ function drawDockAndFisher() {
   ctx.beginPath(); ctx.moveTo(-2, -116);
   ctx.quadraticCurveTo(-26, -110 + Math.sin(S.t * 5) * 5, -40, -98 + Math.sin(S.t * 5 + 1) * 7); ctx.stroke();
   ctx.restore();
-  // lantern on a post, warm glow over the dock
+  // the signature pier lantern on its post, warm glow over the dock
   const lx = 120, ly = WATER_Y - 92;
-  ctx.strokeStyle = '#2a1f3d'; ctx.lineWidth = 7;
-  ctx.beginPath(); ctx.moveTo(lx, WATER_Y - 12); ctx.lineTo(lx, ly - 16); ctx.lineTo(lx + 26, ly - 16); ctx.stroke();
-  const flicker = 0.9 + Math.sin(S.t * 11) * 0.06 + Math.sin(S.t * 23) * 0.04;
-  const glow = ctx.createRadialGradient(lx + 26, ly + 6, 4, lx + 26, ly + 6, 150 * flicker);
-  glow.addColorStop(0, 'rgba(255,190,90,.75)'); glow.addColorStop(1, 'rgba(255,150,60,0)');
-  ctx.fillStyle = glow; ctx.fillRect(lx - 130, ly - 150, 320, 320);
-  ctx.fillStyle = '#3a2a18'; rounded(lx + 14, ly - 12, 24, 34, 5); ctx.fill();
-  ctx.fillStyle = '#ffcf7a'; rounded(lx + 18, ly - 7, 16, 24, 4); ctx.fill();
+  ctx.strokeStyle = '#2a1f3d'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(lx, WATER_Y - 12); ctx.lineTo(lx, ly - 30);
+  ctx.quadraticCurveTo(lx, ly - 44, lx + 26, ly - 44); ctx.stroke();
+  const flicker = 0.92 + Math.sin(S.t * 11) * 0.05 + Math.sin(S.t * 23) * 0.03;
+  glow(lx + 26, ly + 2, 175 * flicker, '#ffab5e', 0.55);
+  glow(lx + 26, ly + 2, 80 * flicker, '#ffd98a', 0.6);
+  ctx.strokeStyle = '#2a1f3d'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(lx + 26, ly - 44); ctx.lineTo(lx + 26, ly - 22); ctx.stroke();
+  drawLantern(lx + 26, ly + 2, 1.15, '#ffb35c', Math.sin(S.t * 1.6) * 0.045);
   return { rodBase: { x: fx + 34, y: fy - 86 } };
 }
 
@@ -1179,6 +1370,42 @@ function draw() {
   }
   ctx.globalAlpha = 1;
   ctx.restore();
+  // Colour grade per phase: dusk rose, golden honey, deep-night indigo.
+  // A soft-light wash unifies the palette the way a film LUT would.
+  const duskAmt2 = clamp(1 - S.timeLeft / SESSION_SECONDS, 0, 1);
+  ctx.save();
+  ctx.globalCompositeOperation = 'soft-light';
+  const grade = ctx.createLinearGradient(0, 0, 0, H);
+  if (S.deepNight) {
+    grade.addColorStop(0, 'rgba(70,80,190,.85)');
+    grade.addColorStop(1, 'rgba(20,30,110,.9)');
+  } else if (S.golden.active) {
+    grade.addColorStop(0, 'rgba(255,190,90,.95)');
+    grade.addColorStop(1, 'rgba(255,140,70,.8)');
+  } else {
+    grade.addColorStop(0, `rgba(${120 + duskAmt2 * 40},80,170,.8)`);
+    grade.addColorStop(1, 'rgba(255,150,100,.75)');
+  }
+  ctx.fillStyle = grade; ctx.fillRect(0, 0, PLAY_R, H);
+  ctx.restore();
+  // Foreground depth-of-field: out-of-focus bokeh orbs and reed silhouettes
+  // framing the bottom corners, so the scene feels photographed, not flat.
+  for (const [bx, by, br, hue, a] of [
+    [36, 752, 66, '#ffb35c', 0.16], [118, 786, 44, '#ff9ecf', 0.12],
+    [918, 764, 74, '#ffd98a', 0.14], [846, 792, 40, '#8fb7ff', 0.1],
+    [66, 668, 30, '#ffe9a8', 0.1], [940, 660, 34, '#ffb35c', 0.1],
+  ]) {
+    glow(bx + Math.sin(S.t * 0.5 + bx) * 6, by, br, hue, a);
+  }
+  ctx.fillStyle = 'rgba(12,9,34,.82)';
+  for (const [rx, rh, lean] of [[8, 190, 14], [26, 150, -8], [946, 205, -16], [928, 158, 9], [962, 132, -6]]) {
+    ctx.beginPath();
+    ctx.moveTo(rx - 5, H);
+    ctx.quadraticCurveTo(rx + lean * 0.4, H - rh * 0.6, rx + lean, H - rh);
+    ctx.quadraticCurveTo(rx + lean * 0.4 + 5, H - rh * 0.6, rx + 5, H);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(rx + lean, H - rh - 12, 6, 20, lean * 0.02, 0, 7); ctx.fill();
+  }
   // soft cinematic vignette over the play field
   const cv = ctx.createRadialGradient(500, 400, 380, 500, 400, 820);
   cv.addColorStop(0, 'rgba(10,7,30,0)'); cv.addColorStop(1, 'rgba(10,7,30,.34)');
@@ -1244,6 +1471,45 @@ function draw() {
     ctx.strokeText(S.message, 500, 292); ctx.fillStyle = '#ffd996';
     ctx.fillText(S.message, 500, 292); ctx.globalAlpha = 1;
   }
+  // Roguelite blessing choice: three lantern-lit cards, time held still.
+  if (S.state === 'blessing' && S.blessing) {
+    ctx.fillStyle = 'rgba(10,7,30,.62)'; ctx.fillRect(0, 0, PLAY_R, H);
+    drawLantern(500, 196, 1.5, '#ffb35c', Math.sin(S.t * 1.6) * 0.05);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 40px Georgia'; ctx.fillStyle = '#ffd996';
+    ctx.strokeStyle = 'rgba(24,14,54,.95)'; ctx.lineWidth = 7;
+    ctx.strokeText('The lantern offers a blessing', 500, 292);
+    ctx.fillText('The lantern offers a blessing', 500, 292);
+    S.blessing.picks.forEach((b, i) => {
+      const bx = 500 + (i - 1) * 252;
+      const rise = easeOut(clamp(S.blessing.t * 2.6 - i * 0.14, 0, 1));
+      const by = 560 - rise * 242 + Math.sin(S.t * 1.8 + i * 2) * 4;
+      glow(bx, by + 105, 150, '#ffb35c', 0.32 * rise);
+      const cardG = ctx.createLinearGradient(0, by, 0, by + 220);
+      cardG.addColorStop(0, 'rgba(64,50,128,.97)');
+      cardG.addColorStop(1, 'rgba(24,18,62,.97)');
+      ctx.fillStyle = cardG; rounded(bx - 112, by, 224, 220, 18); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,217,150,.9)'; ctx.lineWidth = 2.4;
+      rounded(bx - 112, by, 224, 220, 18); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,217,150,.35)'; ctx.lineWidth = 1.2;
+      rounded(bx - 103, by + 9, 206, 202, 13); ctx.stroke();
+      drawLantern(bx - 88, by + 30, 0.5, '#ffb35c', 0);
+      drawLantern(bx + 88, by + 30, 0.5, '#ffb35c', 0);
+      ctx.font = '52px Georgia'; ctx.fillText(b.icon, bx, by + 84);
+      ctx.font = 'bold 25px Georgia'; ctx.fillStyle = '#ffd996';
+      ctx.fillText(b.name, bx, by + 126);
+      ctx.font = '17.5px Georgia'; ctx.fillStyle = '#f6ead2';
+      const words = b.desc.split(' ');
+      let line = '', ly = by + 156;
+      for (const w of words) {
+        if ((line + ' ' + w).trim().length > 24) { ctx.fillText(line.trim(), bx, ly); ly += 24; line = ''; }
+        line += ' ' + w;
+      }
+      if (line.trim()) ctx.fillText(line.trim(), bx, ly);
+      ctx.font = 'bold 19px Georgia'; ctx.fillStyle = '#ffd24d';
+      ctx.fillText(`— press ${i + 1} —`, bx, by + 204);
+    });
+  }
   if (S.state === 'title') {
     ctx.fillStyle = 'rgba(12,9,34,.34)'; ctx.fillRect(0, 0, PLAY_R, H);
     // strings of festival lanterns sagging across the top of the frame
@@ -1257,17 +1523,7 @@ function draw() {
         const ly = y0 + sag * 2 * 2 * t * (1 - t) + 16;
         const sway = Math.sin(S.t * 1.7 + i * 1.3 + y0) * 4;
         const hues = ['#ffb35c', '#ff8a7a', '#ffd24d', '#ff9ecf'];
-        ctx.save(); ctx.translate(lx + sway, ly);
-        ctx.shadowColor = hues[i % 4]; ctx.shadowBlur = 26;
-        ctx.fillStyle = hues[i % 4];
-        ctx.beginPath(); ctx.ellipse(0, 0, 15, 19, 0, 0, 7); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(120,50,20,.55)'; ctx.lineWidth = 1.6;
-        for (const rx of [-8, 0, 8]) { ctx.beginPath(); ctx.ellipse(rx * 0.55, 0, 7, 19, 0, 0, 7); ctx.stroke(); }
-        ctx.fillStyle = '#5a3200'; ctx.fillRect(-6, -23, 12, 5); ctx.fillRect(-6, 18, 12, 5);
-        ctx.strokeStyle = '#e2543e'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.moveTo(0, 23); ctx.lineTo(Math.sin(S.t * 3 + i) * 4, 38); ctx.stroke();
-        ctx.restore();
+        drawLantern(lx + sway, ly, 1, hues[i % 4], Math.sin(S.t * 1.7 + i * 1.3 + y0) * 0.07);
       }
     }
     // fireflies drifting over the dock
@@ -1280,6 +1536,15 @@ function draw() {
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
+    // logo mark: the signature lantern riding a wave, above the wordmark
+    drawLantern(500, 128, 1.35, '#ffb35c', Math.sin(S.t * 1.6) * 0.05);
+    ctx.strokeStyle = 'rgba(255,217,150,.85)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let x = 428; x <= 572; x += 4) {
+      const y = 176 + Math.sin((x - 428) / 144 * Math.PI * 3 + S.t * 2.2) * 4;
+      if (x === 428) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
     ctx.font = 'bold 104px Georgia';
     ctx.strokeStyle = 'rgba(24,14,54,.96)'; ctx.lineWidth = 13;
     ctx.strokeText('Lantern Tide', 500, 246);
@@ -1296,7 +1561,7 @@ function draw() {
     ctx.strokeStyle = 'rgba(255,214,150,.55)'; ctx.lineWidth = 1.6; rounded(212, 516, 576, 128, 16); ctx.stroke();
     ctx.font = '20.5px Georgia'; ctx.fillStyle = '#f6ead2';
     ctx.fillText('🎯 Cast far · sink deep · strike instantly for a Perfect!', 500, 554);
-    ctx.fillText('✦ Shimmering, Gilded, Prismatic fish pay far more · serve the Special!', 500, 588);
+    ctx.fillText('🏮 Every 4th catch, choose a lantern blessing · serve the Special!', 500, 588);
     ctx.fillText('👁️ Beware the Deep Night… 500 coins or the Moon Koi wins', 500, 622);
     // tonight's catch: species value strip along the bottom
     ctx.fillStyle = 'rgba(16,12,42,.62)'; rounded(96, 656, 808, 118, 16); ctx.fill();
@@ -1391,6 +1656,11 @@ if (shot === 'cover') {
     + '<br><small>✦✦✦ Prismatic ×4.5 · 🔥 streak +60% · 🎯 perfect +8</small>'
     + '<br><span class="record">🏆 New species — collection complete +150🪙!</span>'
     + '<br><span class="pun">Koi-ncidence? No — destiny.</span>', true);
+} else if (shot === 'blessing') {
+  reset(); S.coins = 320; S.caught = 4; S.streak = 4; S.bestStreak = 4; S.timeLeft = 104;
+  S.decor.bunting = true;
+  S.blessing = { picks: [BLESSINGS[1], BLESSINGS[3], BLESSINGS[5]], t: 1.2 };
+  S.state = 'blessing'; refreshHud();
 }
 refreshHud();
 
