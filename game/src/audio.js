@@ -53,6 +53,11 @@ export const sfx = {
     notes.forEach((n, i) => tone(n, 0.28, 'triangle', 0.11, null, i * 0.11));
   },
   buy() { tone(880, 0.12, 'triangle', 0.1); tone(1174, 0.2, 'triangle', 0.1, null, 0.09); },
+  perfect() { tone(1568, 0.14, 'triangle', 0.13); tone(2093, 0.22, 'triangle', 0.12, null, 0.07); },
+  streak(n) { const base = 740 + Math.min(n, 6) * 90; tone(base, 0.12, 'triangle', 0.1); tone(base * 1.335, 0.18, 'triangle', 0.1, null, 0.08); },
+  quest() { [880, 1108, 1318, 1760].forEach((n, i) => tone(n, 0.3, 'triangle', 0.11, null, i * 0.1)); },
+  golden() { [659, 988, 1318, 1975].forEach((n, i) => tone(n, 0.5, 'sine', 0.1, null, i * 0.14)); },
+  weather() { noise(0.7, 0.035, 500); },
   win() { [523, 659, 784, 1046, 1318].forEach((n, i) => tone(n, 0.45, 'triangle', 0.12, null, i * 0.16)); },
   lose() { [392, 330, 262].forEach((n, i) => tone(n, 0.4, 'sine', 0.1, null, i * 0.2)); },
 };

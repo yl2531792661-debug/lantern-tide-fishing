@@ -1,6 +1,8 @@
 // Lantern Tide — cast, hook and reel fish at dusk before the light runs out.
-// Earn 500 coins or land the legendary Moon Koi to win the evening.
-import { SPECIES, GOAL_COINS, SESSION_SECONDS, UPGRADES } from './config.js';
+// Earn 500 coins or land the legendary Moon Koi to win the evening. Chain
+// catches into a streak for bonus coins, finish the quest chain to decorate
+// the pier, watch the weather turn, and make the Golden Hour count double.
+import { SPECIES, GOAL_COINS, SESSION_SECONDS, UPGRADES, QUESTS } from './config.js';
 import { sfx, setMuted, isMuted } from './audio.js';
 
 const W = 1280, H = 800, WATER_Y = 330, FLOOR_Y = 764;
@@ -14,41 +16,85 @@ const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
+const WEATHERS = [
+  { kind: 'calm', icon: '🍃', label: 'Calm', wind: 0, note: 'The air stills. Perfect casting weather.' },
+  { kind: 'breeze', icon: '🌬️', label: 'Breeze', wind: 1, note: 'A breeze picks up — watch the lure drift!' },
+  { kind: 'mist', icon: '🌫️', label: 'Mist', wind: 0, note: 'Mist rolls in. Fish grow bold and bite longer.' },
+  { kind: 'fireflies', icon: '✨', label: 'Fireflies', wind: 0, note: 'Fireflies swarm the dock — fish gather, curious.' },
+];
+
 const S = {
   state: 'title', t: 0, timeLeft: SESSION_SECONDS,
   coins: 0, caught: 0, best: null,
-  upgrades: { rod: false, lure: false, line: false },
+  streak: 0, bestStreak: 0, perfects: 0,
+  questIdx: 0, questBest: 0, decor: { bunting: false, goldenRod: false },
+  golden: { active: false, left: 0, fired: false },
+  weather: { idx: 0, timer: 34, windDir: 1 },
+  banner: { title: '', sub: '', t: 0 },
+  upgrades: { rod: false, lure: false, line: false, oil: false, charm: false },
   power: 0, powerDir: 1, angle: -0.9,
   lure: { x: 300, y: WATER_Y - 120, vx: 0, vy: 0, depth: 0.3, jig: 0 },
-  fish: [], particles: [], bubbles: [], ripples: [], floaters: [],
-  hooked: null, biteTimer: 0, biteWindow: 0, interested: null,
+  fish: [], particles: [], bubbles: [], ripples: [], floaters: [], motes: [],
+  hooked: null, biteTimer: 0, biteWindow: 0, biteWindowMax: 1, interested: null,
   tension: 0, distance: 0, fishPull: 0, pullTimer: 0, reelHeld: false,
   message: '', messageT: 0, shake: 0, ended: false,
 };
+const weather = () => WEATHERS[S.weather.idx];
 
-function spawnFish() {
-  const total = SPECIES.reduce((s, f) => s + f.rarity, 0);
+function spawnFish(forceName) {
+  // Rare fish gather during the Golden Hour, and the Moon Koi stirs late.
+  const weight = (f) => f.rarity
+    * (S.golden.active && f.value >= 38 ? 3.2 : 1)
+    * (f.name === 'Moon Koi' && S.timeLeft < 45 ? 3 : 1);
+  const total = SPECIES.reduce((s, f) => s + weight(f), 0);
   let roll = rnd() * total, sp = SPECIES[0];
-  for (const f of SPECIES) { roll -= f.rarity; if (roll <= 0) { sp = f; break; } }
+  for (const f of SPECIES) { roll -= weight(f); if (roll <= 0) { sp = f; break; } }
+  if (forceName) sp = SPECIES.find((f) => f.name === forceName) || sp;
   const dir = rnd() < 0.5 ? 1 : -1;
   return {
-    sp, dir, x: 340 + rnd() * 580, phase: rnd() * Math.PI * 2,
+    sp, dir, face: dir, x: 340 + rnd() * 580, phase: rnd() * Math.PI * 2,
     y: WATER_Y + 40 + sp.depth * (FLOOR_Y - WATER_Y - 90) + (rnd() - 0.5) * 46,
-    speed: (14 + rnd() * 22) * (1.15 - sp.size * 0.25),
-    curiosity: 0, state: 'cruise',
+    speed: (14 + rnd() * 22) * (1.15 - sp.size * 0.25)
+      * (sp.temper === 'darter' ? 1.5 : sp.temper === 'lazy' ? 0.6 : 1),
+    curiosity: 0, state: 'cruise', perfect: false,
   };
 }
 for (let i = 0; i < 11; i++) S.fish.push(spawnFish());
 for (let i = 0; i < 40; i++) S.bubbles.push({ x: 300 + rnd() * 640, y: WATER_Y + rnd() * 420, r: 1 + rnd() * 3, v: 12 + rnd() * 26 });
+// Ambient motes: drifting petals by day-dusk, fireflies when they swarm.
+for (let i = 0; i < 38; i++) {
+  S.motes.push({ x: rnd() * 980, y: 60 + rnd() * 420, phase: rnd() * 9, r: 1.6 + rnd() * 2.2 });
+}
 
 function hint(text) { el('hint').innerHTML = text; }
 function say(text) { S.message = text; S.messageT = 2.6; }
+function banner(title, sub) { S.banner = { title, sub, t: 3.4 }; }
+
+function questProgress() {
+  const q = QUESTS[S.questIdx];
+  if (!q) return { frac: 1, text: 'All quests complete — the pier glows!' };
+  if (q.id === 'first-light') return { frac: clamp(S.caught / 3, 0, 1), text: `${Math.min(S.caught, 3)} / 3 fish` };
+  if (q.id === 'deeper') return { frac: clamp(S.questBest / 35, 0, 1), text: `best so far ${S.questBest}🪙 / 35🪙` };
+  return { frac: clamp(S.bestStreak / 3, 0, 1), text: `best streak ×${Math.min(S.bestStreak, 3)} / ×3` };
+}
 
 function refreshHud() {
   el('coins').textContent = `🪙 ${S.coins}`;
   const m = Math.floor(Math.max(0, S.timeLeft) / 60), s = Math.floor(Math.max(0, S.timeLeft) % 60);
-  el('timer').textContent = `🌆 ${m}:${String(s).padStart(2, '0')}`;
+  el('timer').textContent = `${S.golden.active ? '✨' : '🌆'} ${m}:${String(s).padStart(2, '0')}`;
   el('caught').textContent = `🎣 ${S.caught} caught`;
+  const streakEl = el('streak');
+  streakEl.textContent = `🔥 ×${S.streak}${S.streak >= 2 ? ` +${Math.min((S.streak - 1) * 15, 60)}%` : ''}`;
+  streakEl.classList.toggle('hot', S.streak >= 3);
+  el('weather').textContent = S.golden.active
+    ? `✨ Golden ${Math.ceil(S.golden.left)}s`
+    : `${weather().icon} ${weather().label}${weather().kind === 'breeze' ? (S.weather.windDir > 0 ? ' →' : ' ←') : ''}`;
+  const q = QUESTS[S.questIdx], prog = questProgress();
+  el('quest-title').textContent = q ? `${q.icon} Quest · ${q.name}` : '🏆 Evening complete';
+  el('quest-goal').textContent = q ? `${q.goal} — ${prog.text}` : prog.text;
+  el('quest-fill').style.width = `${Math.round(prog.frac * 100)}%`;
+  el('quest-reward').textContent = q ? `Reward: ${q.reward}🪙 + ${q.unlock}` : 'Every lantern lit. Beautiful work.';
+  el('quest').classList.toggle('done', !q);
   for (const key of Object.keys(UPGRADES)) {
     const btn = el(`buy-${key}`);
     btn.disabled = S.upgrades[key] || S.coins < UPGRADES[key].cost;
@@ -60,20 +106,28 @@ for (const key of Object.keys(UPGRADES)) {
   el(`buy-${key}`).addEventListener('click', () => {
     if (S.upgrades[key] || S.coins < UPGRADES[key].cost) return;
     S.coins -= UPGRADES[key].cost; S.upgrades[key] = true;
-    sfx.buy(); say(`${UPGRADES[key].label} ready!`); refreshHud();
+    if (key === 'oil') { S.timeLeft += 25; say('Lantern oil poured — +25 seconds of dusk!'); }
+    else say(`${UPGRADES[key].label} ready!`);
+    sfx.buy(); refreshHud();
   });
 }
 
 function reset() {
   Object.assign(S, {
     state: 'aim', timeLeft: SESSION_SECONDS, coins: 0, caught: 0, best: null,
-    upgrades: { rod: false, lure: false, line: false }, hooked: null, ended: false,
+    streak: 0, bestStreak: 0, perfects: 0, questIdx: 0, questBest: 0,
+    decor: { bunting: false, goldenRod: false },
+    golden: { active: false, left: 0, fired: false },
+    weather: { idx: 0, timer: 34, windDir: 1 }, banner: { title: '', sub: '', t: 0 },
+    upgrades: { rod: false, lure: false, line: false, oil: false, charm: false },
+    hooked: null, interested: null, ended: false,
   });
+  S.fish = []; for (let i = 0; i < 11; i++) S.fish.push(spawnFish());
   el('log').innerHTML = ''; el('card').hidden = true;
   for (const key of Object.keys(UPGRADES)) {
     el(`buy-${key}`).firstChild.textContent = `${UPGRADES[key].label} · ${UPGRADES[key].cost}🪙`;
   }
-  hint('Press <b>Space</b> or click to start the cast meter, again to cast. Aim for deep water — the big ones cruise low.');
+  hint('Press <b>Space</b> or click to start the cast meter, again to cast. Chain catches for a 🔥 streak bonus!');
   refreshHud();
 }
 
@@ -87,7 +141,8 @@ function cast() {
   const sweet = 1 - Math.abs(S.power - 0.82) * 0.55;
   const speed = (520 + S.power * 560) * reach * sweet;
   S.lure.x = 292; S.lure.y = WATER_Y - 168;
-  S.lure.vx = Math.cos(-0.72) * speed; S.lure.vy = Math.sin(-0.72) * speed;
+  const windPush = weather().kind === 'breeze' ? S.weather.windDir * 46 : 0;
+  S.lure.vx = Math.cos(-0.72) * speed + windPush; S.lure.vy = Math.sin(-0.72) * speed;
   S.state = 'cast'; sfx.cast();
   hint('The lure flies… then use <b>↑ ↓</b> to set its depth and tap <b>Space</b> to jig it.');
 }
@@ -120,40 +175,89 @@ function beginWait() {
 
 function hookFish(fish) {
   S.hooked = fish; fish.state = 'hooked';
-  S.state = 'reel'; S.tension = 0.35;
+  // Striking in the first beat of the bite is a Perfect Strike: calmer
+  // opening tension and a coin bonus if you land it.
+  fish.perfect = S.biteWindow > S.biteWindowMax - 0.35;
+  S.state = 'reel'; S.tension = fish.perfect ? 0.2 : 0.35;
   S.distance = clamp((fish.x - 300) / 620, 0.35, 1);
   S.pullTimer = 0.6; S.fishPull = 0;
   sfx.hook(); splash(fish.x, WATER_Y + 6, 22);
-  hint('<b>Hold</b> Space/click to reel. Keep the tension needle in the green — ease off when the fish surges!');
+  if (fish.perfect) {
+    S.perfects += 1; sfx.perfect();
+    S.floaters.push({ x: fish.x, y: fish.y - 74, text: 'PERFECT STRIKE!', life: 1.6, size: 30 });
+  }
+  const temperNote = { fighter: 'A fighter — long, hard surges!', darter: 'A darter — quick, twitchy runs!',
+    shy: 'A shy one — keep it steady…', bold: 'Bold and strong!', lazy: 'Heavy and slow — wear it down.' }[fish.sp.temper];
+  hint(`<b>Hold</b> Space/click to reel. ${temperNote} Keep the needle in the green!`);
+}
+
+function breakStreak() {
+  if (S.streak >= 2) say(`Streak ×${S.streak} lost…`);
+  S.streak = 0; refreshHud();
 }
 
 function loseFish(why) {
-  if (S.hooked) { S.hooked.state = 'cruise'; S.hooked.curiosity = 0; }
+  if (S.hooked) { S.hooked.state = 'cruise'; S.hooked.curiosity = 0; S.hooked.perfect = false; }
   S.hooked = null; S.state = 'aim'; S.shake = 0.35;
-  sfx.snap(); say(why);
+  sfx.snap(); say(why); breakStreak();
   hint('Cast again — the tide is still kind. Deep water, slow jig.');
+}
+
+function checkQuests() {
+  const q = QUESTS[S.questIdx];
+  if (!q) return;
+  const done = (q.id === 'first-light' && S.caught >= 3)
+    || (q.id === 'deeper' && S.questBest >= 35)
+    || (q.id === 'hot-streak' && S.bestStreak >= 3);
+  if (!done) return;
+  S.coins += q.reward; S.questIdx += 1;
+  if (q.id === 'first-light') S.decor.bunting = true;
+  if (q.id === 'deeper') S.decor.goldenRod = true;
+  if (q.id === 'hot-streak') S.timeLeft += 20;
+  sfx.quest();
+  banner(`${q.icon} Quest complete: ${q.name}!`, `+${q.reward}🪙 · unlocked ${q.unlock}`);
+  S.floaters.push({ x: 500, y: 210, text: `+${q.reward} 🪙 quest!`, life: 2.2, size: 34 });
 }
 
 function landFish() {
   const fish = S.hooked, sp = fish.sp;
   const kg = (sp.size * (0.7 + rnd() * 0.9)).toFixed(1);
-  const value = Math.round(sp.value * (0.8 + rnd() * 0.5));
+  S.streak += 1; S.bestStreak = Math.max(S.bestStreak, S.streak);
+  const base = sp.value * (0.8 + rnd() * 0.5);
+  const streakPct = Math.min((S.streak - 1) * 15, 60);
+  const charmPct = S.upgrades.charm ? 20 : 0;
+  const goldenMult = S.golden.active ? 2 : 1;
+  const perfectBonus = fish.perfect ? 8 : 0;
+  const value = Math.round(base * (1 + (streakPct + charmPct) / 100) * goldenMult) + perfectBonus;
   S.coins += value; S.caught += 1;
+  S.questBest = Math.max(S.questBest, Math.round(base));
   if (!S.best || value > S.best.value) S.best = { name: sp.name, value };
   const li = document.createElement('li');
-  li.innerHTML = `${sp.emoji} <b>${sp.name}</b> ${kg}kg · +${value}🪙`;
+  li.innerHTML = `${sp.emoji} <b>${sp.name}</b> ${kg}kg · +${value}🪙${S.streak >= 2 ? ` 🔥×${S.streak}` : ''}`;
   el('log').prepend(li);
-  while (el('log').children.length > 7) el('log').lastChild.remove();
+  while (el('log').children.length > 4) el('log').lastChild.remove();
   S.fish = S.fish.filter((f) => f !== fish);
   S.fish.push(spawnFish());
   S.hooked = null;
   celebrate(212, WATER_Y - 44, sp.value >= 130);
   splash(330, WATER_Y + 4, 30);
-  S.floaters.push({ x: 170, y: WATER_Y - 118, text: `+${value} 🪙`, life: 1.8, size: sp.value >= 130 ? 42 : 33 });
+  if (sp.value >= 130) S.shake = 0.85; else if (sp.value >= 55) S.shake = 0.4;
+  S.floaters.push({ x: 222, y: WATER_Y - 118, text: `+${value} 🪙`, life: 1.8, size: sp.value >= 130 ? 42 : 33 });
+  if (S.streak >= 2) {
+    S.floaters.push({ x: 222, y: WATER_Y - 162, text: `🔥 streak ×${S.streak}`, life: 1.8, size: 28 });
+    sfx.streak(S.streak);
+  }
   sfx.catchJingle(sp.value >= 130); sfx.coin();
   const stars = '⭐'.repeat(sp.value >= 130 ? 5 : sp.value >= 55 ? 4 : sp.value >= 30 ? 3 : sp.value >= 15 ? 2 : 1);
-  showCard(`${sp.emoji} ${sp.name}!`, `${stars}<br>${kg} kg · sold for <b>${value} coins</b>.<br>${sp.name === 'Moon Koi' ? 'The legend of Lantern Tide is yours!' : 'The lantern glows a little brighter.'}`);
+  const extras = [
+    streakPct ? `🔥 streak +${streakPct}%` : '',
+    goldenMult > 1 ? '✨ Golden Hour ×2' : '',
+    charmPct ? '🍀 charm +20%' : '',
+    perfectBonus ? '🎯 perfect +8' : '',
+  ].filter(Boolean).join(' · ');
+  showCard(`${sp.emoji} ${sp.name}!`, `${stars}<br>${kg} kg · sold for <b>${value} coins</b>${extras ? `<br><small>${extras}</small>` : ''}<br>${sp.name === 'Moon Koi' ? 'The legend of Lantern Tide is yours!' : 'The lantern glows a little brighter.'}`);
   S.state = 'card';
+  checkQuests();
   refreshHud();
   if (sp.name === 'Moon Koi' || S.coins >= GOAL_COINS) endGame(true);
 }
@@ -169,9 +273,10 @@ function endGame(won) {
   if (S.ended) return;
   S.ended = true; S.state = 'over';
   const card = el('card');
+  const stats = `Best streak 🔥×${S.bestStreak} · ${S.perfects} perfect strike${S.perfects === 1 ? '' : 's'} · ${Math.min(S.questIdx, QUESTS.length)}/${QUESTS.length} quests.`;
   card.innerHTML = won
-    ? `<div class="big">🏮</div><h2>The tide provides!</h2><p>You earned <b>${S.coins} coins</b> and caught ${S.caught} fish${S.best ? `, best a ${S.best.name} worth ${S.best.value}` : ''}.</p><p>Press <b>R</b> to fish another evening.</p>`
-    : `<div class="big">🌙</div><h2>Night falls</h2><p>The lantern dims with <b>${S.coins} coins</b> and ${S.caught} fish caught. The Moon Koi slips away… this time.</p><p>Press <b>R</b> to try again.</p>`;
+    ? `<div class="big">🏮</div><h2>The tide provides!</h2><p>You earned <b>${S.coins} coins</b> and caught ${S.caught} fish${S.best ? `, best a ${S.best.name} worth ${S.best.value}` : ''}.</p><p>${stats}</p><p>Press <b>R</b> to fish another evening.</p>`
+    : `<div class="big">🌙</div><h2>Night falls</h2><p>The lantern dims with <b>${S.coins} coins</b> and ${S.caught} fish caught. The Moon Koi slips away… this time.</p><p>${stats}</p><p>Press <b>R</b> to try again.</p>`;
   card.hidden = false;
   if (won) sfx.win(); else sfx.lose();
 }
@@ -199,13 +304,45 @@ window.addEventListener('keyup', (e) => {
   if (S.keys) S.keys[e.code] = false;
 });
 
+function startGoldenHour() {
+  S.golden = { active: true, left: 25, fired: true };
+  banner('✨ GOLDEN HOUR ✨', 'Every catch is worth double — rare fish are gathering!');
+  sfx.golden();
+  // Two prized fish cruise in to mark the moment.
+  S.fish.push(spawnFish('Golden Carp'), spawnFish('Lantern Bass'));
+  if (S.fish.length > 14) S.fish.splice(0, S.fish.length - 14);
+}
+
 function update(dt) {
   S.t += dt;
   if (S.messageT > 0) S.messageT -= dt;
+  if (S.banner.t > 0) S.banner.t -= dt;
   if (S.shake > 0) S.shake -= dt;
+  for (const m of S.motes) {
+    const drift = weather().kind === 'breeze' ? S.weather.windDir * 34 : 7;
+    m.x += (drift + Math.sin(S.t * 0.9 + m.phase) * 12) * dt;
+    m.y += Math.sin(S.t * 1.3 + m.phase * 2) * 13 * dt;
+    if (m.x > 1000) m.x = -10; if (m.x < -20) m.x = 990;
+    m.y = clamp(m.y, 40, 560);
+  }
   if (!['title', 'over', 'card'].includes(S.state)) {
     S.timeLeft -= dt;
     if (S.timeLeft <= 0) { S.timeLeft = 0; endGame(S.coins >= GOAL_COINS); }
+    // Weather turns every half-minute or so, each with its own mood.
+    S.weather.timer -= dt;
+    if (S.weather.timer <= 0) {
+      S.weather.timer = 30 + rnd() * 12;
+      S.weather.idx = (S.weather.idx + 1 + Math.floor(rnd() * (WEATHERS.length - 1))) % WEATHERS.length;
+      S.weather.windDir = rnd() < 0.5 ? 1 : -1;
+      say(`${weather().icon} ${weather().note}`);
+      sfx.weather();
+    }
+    // The Golden Hour: one glowing double-value window mid-evening.
+    if (!S.golden.fired && S.timeLeft <= 122) startGoldenHour();
+    if (S.golden.active) {
+      S.golden.left -= dt;
+      if (S.golden.left <= 0) { S.golden.active = false; say('The golden light fades…'); }
+    }
     refreshHud();
   }
   for (const b of S.bubbles) {
@@ -215,7 +352,7 @@ function update(dt) {
   S.particles = S.particles.filter((p) => (p.life -= dt) > 0);
   for (const p of S.particles) {
     p.x += p.vx * dt; p.y += p.vy * dt;
-    p.vy += (p.kind === 'spark' ? 300 : p.kind === 'coin' ? 430 : 520) * dt;
+    p.vy += (p.kind === 'spark' ? 300 : p.kind === 'coin' ? 430 : p.kind === 'trail' ? -26 : 520) * dt;
     if (p.kind !== 'drop') p.vx *= (1 - dt * 1.4);
   }
   S.floaters = S.floaters.filter((f) => (f.life -= dt) > 0);
@@ -233,13 +370,24 @@ function update(dt) {
     if (S.state === 'wait') {
       const dx = S.lure.x - f.x, dy = lureY - f.y;
       const dist = Math.hypot(dx, dy);
-      const notice = (S.upgrades.lure ? 300 : 210) * (0.7 + S.lure.jig * 0.7);
+      const notice = (S.upgrades.lure ? 300 : 210) * (0.7 + S.lure.jig * 0.7)
+        * (weather().kind === 'fireflies' ? 1.25 : 1);
       if (dist < notice) {
-        f.curiosity = clamp(f.curiosity + dt * (S.lure.jig > 0.25 ? 0.55 : 0.22) * (1.25 - f.sp.fight * 0.3), 0, 1);
+        // Temperament: bold fish rush, shy fish only trust a jigging lure,
+        // the lucky charm emboldens the rare ones.
+        const temperRate = { bold: 1.4, darter: 1.2, fighter: 0.95, lazy: 0.8,
+          shy: S.lure.jig > 0.25 ? 1.6 : 0.45 }[f.sp.temper];
+        const charmRate = S.upgrades.charm && f.sp.value >= 38 ? 1.45 : 1;
+        const mistRate = weather().kind === 'mist' ? 1.2 : 1;
+        f.curiosity = clamp(f.curiosity + dt * (S.lure.jig > 0.25 ? 0.55 : 0.22)
+          * (1.25 - f.sp.fight * 0.3) * temperRate * charmRate * mistRate, 0, 1);
         tx = S.lure.x - f.dir * 34; ty = lureY + Math.sin(S.t * 3 + f.phase) * 5;
         if (f.curiosity >= 1 && !S.interested) {
-          S.interested = f; S.biteWindow = 1.15; sfx.bite();
-          hint('❗ A bite! Press <b>Space</b> now to set the hook!');
+          S.interested = f;
+          S.biteWindowMax = { darter: 0.8, shy: 0.95, fighter: 1.15, bold: 1.3, lazy: 1.5 }[f.sp.temper]
+            * (weather().kind === 'mist' ? 1.3 : 1);
+          S.biteWindow = S.biteWindowMax; sfx.bite();
+          hint('❗ A bite! Press <b>Space</b> now — instant strike = Perfect!');
         }
       } else f.curiosity = clamp(f.curiosity - dt * 0.12, 0, 1);
     }
@@ -247,10 +395,13 @@ function update(dt) {
       f.x += clamp(tx - f.x, -1, 1) * (46 + f.curiosity * 66) * dt;
       f.dir = tx >= f.x ? 1 : -1;
     } else {
-      f.x += f.dir * f.speed * dt;
+      // Darters move in bursts; everyone else cruises steadily.
+      const burst = f.sp.temper === 'darter' ? 0.45 + Math.max(0, Math.sin(S.t * 2.6 + f.phase)) * 1.5 : 1;
+      f.x += f.dir * f.speed * burst * dt;
       if (f.x > PLAY_R - 30) f.dir = -1;
       if (f.x < 322) f.dir = 1;
     }
+    f.face += (f.dir - f.face) * Math.min(1, dt * 5); // smooth turns
     f.y += (ty - f.y) * Math.min(1, dt * 1.6);
   }
   if (S.lure.jig > 0) S.lure.jig = Math.max(0, S.lure.jig - dt * 1.4);
@@ -262,6 +413,9 @@ function update(dt) {
   } else if (S.state === 'cast') {
     S.lure.vy += 900 * dt;
     S.lure.x += S.lure.vx * dt; S.lure.y += S.lure.vy * dt;
+    if (rnd() < dt * 40) {
+      S.particles.push({ x: S.lure.x, y: S.lure.y, vx: -S.lure.vx * 0.06, vy: 14, life: 0.5, kind: 'trail' });
+    }
     if (S.lure.y >= WATER_Y + 6) {
       S.lure.x = clamp(S.lure.x, 360, PLAY_R - 40);
       splash(S.lure.x, WATER_Y + 4, 20); beginWait();
@@ -270,20 +424,34 @@ function update(dt) {
     const keys = S.keys || {};
     if (keys.ArrowDown || keys.KeyS) S.lure.depth = clamp(S.lure.depth + dt * 0.42, 0.04, 0.97);
     if (keys.ArrowUp || keys.KeyW) S.lure.depth = clamp(S.lure.depth - dt * 0.42, 0.04, 0.97);
+    // Breeze and tide slowly carry the lure; jigging sparkles trail off it.
+    const drift = (weather().kind === 'breeze' ? S.weather.windDir * 13 : 2.5);
+    S.lure.x = clamp(S.lure.x + drift * dt, 350, PLAY_R - 46);
+    if (S.lure.jig > 0.3 && rnd() < dt * 26) {
+      S.particles.push({ x: S.lure.x + (rnd() - 0.5) * 16, y: lureY + 6, vx: (rnd() - 0.5) * 22, vy: 20, life: 0.55, kind: 'trail' });
+    }
     if (S.biteWindow > 0) {
       S.biteWindow -= dt;
       if (S.biteWindow <= 0 && S.interested) {
         S.interested.curiosity = 0.35; S.interested = null;
-        say('It slipped away…'); hint('Too slow! Jig the lure (<b>Space</b>) and strike the instant you see ❗.');
+        say('It slipped away…'); breakStreak();
+        hint('Too slow! Jig the lure (<b>Space</b>) and strike the instant you see ❗.');
       }
     }
   } else if (S.state === 'reel' && S.hooked) {
     const f = S.hooked;
     S.pullTimer -= dt;
     if (S.pullTimer <= 0) {
-      S.pullTimer = 0.7 + rnd() * 1.1;
-      S.fishPull = rnd() < 0.42 ? f.sp.fight * (0.8 + rnd() * 0.7) : f.sp.fight * 0.22;
-      if (S.fishPull > f.sp.fight * 0.75) say('It surges — ease off!');
+      // Fighters surge long and hard, darters in frequent short bursts,
+      // lazy fish barely pull at all.
+      const temper = f.sp.temper;
+      S.pullTimer = temper === 'fighter' ? 1.1 + rnd() * 1.2
+        : temper === 'darter' ? 0.4 + rnd() * 0.55 : 0.7 + rnd() * 1.1;
+      const surgeChance = temper === 'lazy' ? 0.2 : temper === 'fighter' ? 0.55 : 0.42;
+      const surgePower = temper === 'fighter' ? 1.05 + rnd() * 0.65
+        : temper === 'darter' ? 0.6 + rnd() * 0.5 : 0.8 + rnd() * 0.7;
+      S.fishPull = rnd() < surgeChance ? f.sp.fight * surgePower : f.sp.fight * 0.22;
+      if (S.fishPull > f.sp.fight * 0.85) say(temper === 'fighter' ? 'It surges hard — ease off!' : 'It surges — ease off!');
     }
     const lineFactor = S.upgrades.line ? 0.68 : 1;
     if (S.reelHeld) {
@@ -295,9 +463,10 @@ function update(dt) {
       S.distance += dt * S.fishPull * 0.045;
     }
     S.tension = clamp(S.tension, 0, 1.15);
-    f.x = 330 + S.distance * 600 + Math.sin(S.t * 7) * 9;
+    const thrash = f.sp.temper === 'darter' ? 17 : f.sp.temper === 'fighter' ? 12 : 8;
+    f.x = 330 + S.distance * 600 + Math.sin(S.t * 7) * thrash;
     f.y = WATER_Y + 46 + f.sp.depth * 300 + Math.sin(S.t * 5.2) * 16;
-    f.dir = -1;
+    f.dir = -1; f.face += (-1 - f.face) * Math.min(1, dt * 6);
     if (rnd() < dt * 6) splash(f.x, WATER_Y + 5, 5);
     if (S.tension >= 1) loseFish('Snap! The line gave way.');
     else if (S.distance <= 0.02) landFish();
@@ -360,6 +529,49 @@ function drawSky() {
       ctx.lineTo(x, base - amp * (0.45 + 0.55 * Math.abs(Math.sin(x * 0.011 + amp))));
     }
     ctx.lineTo(PLAY_R + 40, base); ctx.closePath(); ctx.fill();
+  }
+  // a pagoda silhouette on the far ridge, windows lit for the evening
+  ctx.fillStyle = '#241a4a';
+  const pgX = 356, pgY = WATER_Y - 96;
+  for (let i = 0; i < 3; i++) {
+    const w = 58 - i * 13, y = pgY - i * 27;
+    ctx.fillRect(pgX - w / 3, y - 18, (w * 2) / 3, 20);
+    ctx.beginPath(); ctx.moveTo(pgX - w / 2 - 6, y - 16); ctx.lineTo(pgX, y - 30);
+    ctx.lineTo(pgX + w / 2 + 6, y - 16); ctx.quadraticCurveTo(pgX, y - 9, pgX - w / 2 - 6, y - 16);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillRect(pgX - 2, pgY - 96, 4, 16);
+  ctx.fillStyle = `rgba(255,205,120,${0.55 + dusk * 0.45})`;
+  for (let i = 0; i < 3; i++) ctx.fillRect(pgX - 4, pgY - i * 27 - 13, 8, 9);
+  // pine silhouettes along the near shore
+  ctx.fillStyle = '#1d1542';
+  for (const [px, ph] of [[452, 74], [492, 96], [540, 64], [636, 84], [838, 70]]) {
+    ctx.fillRect(px - 3, WATER_Y - ph * 0.32, 6, ph * 0.32);
+    for (let i = 0; i < 3; i++) {
+      const w = ph * (0.52 - i * 0.13), y = WATER_Y - ph * (0.3 + i * 0.24);
+      ctx.beginPath(); ctx.moveTo(px - w / 2, y); ctx.lineTo(px, y - ph * 0.34);
+      ctx.lineTo(px + w / 2, y); ctx.closePath(); ctx.fill();
+    }
+  }
+  // mist bands drifting over the water when the weather turns
+  if (weather().kind === 'mist') {
+    for (let i = 0; i < 4; i++) {
+      const my = WATER_Y - 26 + i * 30, mx = ((S.t * (9 + i * 4) + i * 300) % 1300) - 160;
+      const mg = ctx.createRadialGradient(mx, my, 10, mx, my, 300);
+      mg.addColorStop(0, 'rgba(226,232,255,.34)'); mg.addColorStop(1, 'rgba(226,232,255,0)');
+      ctx.fillStyle = mg;
+      ctx.save(); ctx.translate(mx, my); ctx.scale(1, 0.16); ctx.translate(-mx, -my);
+      ctx.beginPath(); ctx.arc(mx, my, 300, 0, 7); ctx.fill(); ctx.restore();
+    }
+  }
+  // Golden Hour wash: the whole sky turns to honey
+  if (S.golden.active) {
+    const pulse = 0.75 + 0.25 * Math.sin(S.t * 2.2);
+    const gg = ctx.createRadialGradient(740, 262, 30, 740, 262, 640);
+    gg.addColorStop(0, `rgba(255,214,110,${0.5 * pulse})`);
+    gg.addColorStop(0.55, `rgba(255,170,80,${0.22 * pulse})`);
+    gg.addColorStop(1, 'rgba(255,150,70,0)');
+    ctx.fillStyle = gg; ctx.fillRect(0, 0, PLAY_R + 40, WATER_Y + 60);
   }
   // lighthouse on the far point, sweeping its beam as dusk deepens
   const lhX = 922, lhBase = WATER_Y - 6;
@@ -426,13 +638,36 @@ function drawWater() {
     ctx.beginPath(); ctx.arc(px + Math.sin(S.t * 0.6 + i) * 7, py, 1.7, 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
-  // god rays under the surface
-  ctx.fillStyle = 'rgba(160,220,255,.07)';
-  for (let i = 0; i < 5; i++) {
-    const x = 420 + i * 120 + Math.sin(S.t * 0.4 + i) * 16;
+  // god rays under the surface, breathing with the light
+  for (let i = 0; i < 6; i++) {
+    const x = 400 + i * 104 + Math.sin(S.t * 0.4 + i) * 18;
+    const strength = (S.golden.active ? 0.16 : 0.07) * (0.7 + 0.3 * Math.sin(S.t * 0.8 + i * 1.7));
+    ctx.fillStyle = S.golden.active ? `rgba(255,220,150,${strength})` : `rgba(160,220,255,${strength})`;
     ctx.beginPath(); ctx.moveTo(x, WATER_Y); ctx.lineTo(x + 52, WATER_Y);
-    ctx.lineTo(x + 130, FLOOR_Y); ctx.lineTo(x + 30, FLOOR_Y); ctx.closePath(); ctx.fill();
+    ctx.lineTo(x + 138, FLOOR_Y); ctx.lineTo(x + 30, FLOOR_Y); ctx.closePath(); ctx.fill();
   }
+  // moon glitter column as night deepens, lantern shimmer by the dock
+  const duskAmt = clamp(1 - S.timeLeft / SESSION_SECONDS, 0, 1);
+  for (let i = 0; i < 22; i++) {
+    const y = WATER_Y + 8 + i * 11, w = 16 + i * 1.6 + Math.sin(S.t * 2.6 + i * 2.3) * 12;
+    ctx.fillStyle = 'rgba(220,232,255,.7)';
+    ctx.globalAlpha = Math.max(0, duskAmt * 0.4 - i * 0.014);
+    rounded(150 - w / 2 + Math.sin(i * 5.1 + S.t) * 12, y, w, 3, 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,190,100,.8)';
+    ctx.globalAlpha = Math.max(0, 0.34 - i * 0.013);
+    rounded(146 - w / 2 + Math.sin(i * 4.3 + S.t * 1.4) * 9, y, w * 0.8, 3, 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // animated caustic light-web dancing on the shallows and floor
+  ctx.strokeStyle = 'rgba(170,240,255,.5)'; ctx.lineWidth = 1.6;
+  for (let i = 0; i < 30; i++) {
+    const cx = 340 + ((i * 197) % 610), cy = FLOOR_Y - 66 + ((i * 83) % 74);
+    const r = 13 + 7 * Math.sin(S.t * 1.9 + i * 2.4);
+    ctx.globalAlpha = 0.1 + 0.16 * Math.abs(Math.sin(S.t * 1.5 + i * 1.8));
+    ctx.beginPath(); ctx.ellipse(cx, cy, r * 1.7, r * 0.42, 0, 0.2, Math.PI - 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx + 18, cy + 7, r * 1.2, r * 0.34, 0, Math.PI + 0.3, Math.PI * 2 - 0.3); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
   // sandy floor, rocks and weeds
   ctx.fillStyle = '#173a52'; ctx.beginPath(); ctx.moveTo(0, FLOOR_Y);
   for (let x = 0; x <= PLAY_R + 40; x += 60) ctx.lineTo(x, FLOOR_Y + Math.sin(x * 0.02) * 9);
@@ -458,7 +693,8 @@ function drawWater() {
 
 function drawFish(f) {
   const s = f.sp.size * 1.22, wig = Math.sin(S.t * (f.state === 'hooked' ? 16 : 6) + f.phase);
-  ctx.save(); ctx.translate(f.x, f.y); ctx.scale(f.dir * s, s);
+  ctx.save(); ctx.translate(f.x, f.y);
+  ctx.scale((Math.abs(f.face) < 0.22 ? 0.22 * Math.sign(f.face || 1) : f.face) * s, s);
   const glow = f.sp.name === 'Moon Koi' || f.sp.name === 'Golden Carp';
   if (glow) { ctx.shadowColor = f.sp.hue; ctx.shadowBlur = 26; }
   // tail
@@ -517,7 +753,35 @@ function drawFish(f) {
   }
 }
 
+function drawBunting() {
+  // Festival bunting unlocked by the first quest: pennants over the pier.
+  if (!S.decor.bunting) return;
+  const hues = ['#ff8a7a', '#ffd24d', '#7fd4c1', '#ff9ecf', '#8fb7ff'];
+  for (const [x0, x1, y0, sag] of [[8, 318, WATER_Y - 196, 44], [30, 300, WATER_Y - 158, 34]]) {
+    ctx.strokeStyle = 'rgba(24,16,48,.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo((x0 + x1) / 2, y0 + sag * 2, x1, y0); ctx.stroke();
+    for (let i = 1; i < 9; i++) {
+      const t = i / 9, px = lerp(x0, x1, t), py = y0 + sag * 4 * t * (1 - t);
+      const sway = Math.sin(S.t * 2.4 + i * 1.4 + y0) * 3;
+      ctx.fillStyle = hues[i % hues.length];
+      ctx.beginPath(); ctx.moveTo(px - 10, py); ctx.lineTo(px + 10, py);
+      ctx.lineTo(px + sway, py + 24); ctx.closePath(); ctx.fill();
+    }
+  }
+  // two small lanterns at the pier end
+  for (const lx of [52, 296]) {
+    const ly = WATER_Y - 196 + Math.sin(S.t * 1.8 + lx) * 2;
+    ctx.save(); ctx.shadowColor = '#ffb35c'; ctx.shadowBlur = 20;
+    ctx.fillStyle = '#ffb35c';
+    ctx.beginPath(); ctx.ellipse(lx, ly + 14, 11, 14, 0, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#5a3200'; ctx.fillRect(lx - 5, ly - 3, 10, 4); ctx.fillRect(lx - 5, ly + 26, 10, 4);
+  }
+}
+
 function drawDockAndFisher() {
+  drawBunting();
   // dock planks and posts
   ctx.fillStyle = '#5a3d2b'; ctx.fillRect(0, WATER_Y - 14, 322, 16);
   ctx.fillStyle = '#6e4c34';
@@ -571,9 +835,21 @@ function rodTip(base) {
 
 function drawRodAndLine(base) {
   const tip = rodTip(base);
-  ctx.strokeStyle = '#2e2138'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(base.x - 16, base.y + 12);
-  ctx.quadraticCurveTo(base.x + 62, base.y - 66, tip.x, tip.y); ctx.stroke();
+  // Golden rod skin unlocked by the Deeper Water quest.
+  if (S.decor.goldenRod) {
+    ctx.save(); ctx.shadowColor = 'rgba(255,200,90,.9)'; ctx.shadowBlur = 13;
+    ctx.strokeStyle = '#e8b64c'; ctx.lineWidth = 5.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(base.x - 16, base.y + 12);
+    ctx.quadraticCurveTo(base.x + 62, base.y - 66, tip.x, tip.y); ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = '#fff0c0'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(base.x - 14, base.y + 9);
+    ctx.quadraticCurveTo(base.x + 62, base.y - 68, tip.x, tip.y); ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#2e2138'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(base.x - 16, base.y + 12);
+    ctx.quadraticCurveTo(base.x + 62, base.y - 66, tip.x, tip.y); ctx.stroke();
+  }
   ctx.strokeStyle = 'rgba(255,240,210,.85)'; ctx.lineWidth = 1.6;
   const lureY = WATER_Y + 30 + S.lure.depth * (FLOOR_Y - WATER_Y - 80);
   let target = null;
@@ -611,10 +887,20 @@ function meter(x, y, w, frac, label, zones) {
 
 function draw() {
   ctx.save();
-  if (S.shake > 0) ctx.translate((rnd() - 0.5) * 10 * S.shake, (rnd() - 0.5) * 8 * S.shake);
+  if (S.shake > 0) ctx.translate((rnd() - 0.5) * 17 * S.shake, (rnd() - 0.5) * 13 * S.shake);
   ctx.fillStyle = '#120e2a'; ctx.fillRect(0, 0, W, H);
   drawSky(); drawWater();
   for (const f of S.fish) drawFish(f);
+  // ambient motes: petals on the breeze, fireflies when they swarm
+  const firefly = weather().kind === 'fireflies' || S.state === 'title';
+  for (const m of S.motes) {
+    ctx.globalAlpha = (firefly ? 0.3 : 0.16) + 0.55 * Math.abs(Math.sin(S.t * 1.9 + m.phase));
+    ctx.fillStyle = firefly ? '#ffe9a8' : '#ffc4d6';
+    if (firefly) { ctx.save(); ctx.shadowColor = '#ffd24d'; ctx.shadowBlur = 9; }
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, 7); ctx.fill();
+    if (firefly) ctx.restore();
+  }
+  ctx.globalAlpha = 1;
   const { rodBase } = drawDockAndFisher();
   drawRodAndLine(rodBase);
   for (const p of S.particles) {
@@ -630,6 +916,8 @@ function draw() {
       ctx.moveTo(0, -7); ctx.lineTo(2, -2); ctx.lineTo(7, 0); ctx.lineTo(2, 2);
       ctx.lineTo(0, 7); ctx.lineTo(-2, 2); ctx.lineTo(-7, 0); ctx.lineTo(-2, -2);
       ctx.closePath(); ctx.fill(); ctx.restore();
+    } else if (p.kind === 'trail') {
+      ctx.fillStyle = '#ffd98a'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.4, 0, 7); ctx.fill();
     } else {
       ctx.fillStyle = '#dff4ff'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, 7); ctx.fill();
     }
@@ -643,6 +931,26 @@ function draw() {
   }
   ctx.globalAlpha = 1;
   ctx.restore();
+  // soft cinematic vignette over the play field
+  const cv = ctx.createRadialGradient(500, 400, 380, 500, 400, 820);
+  cv.addColorStop(0, 'rgba(10,7,30,0)'); cv.addColorStop(1, 'rgba(10,7,30,.34)');
+  ctx.fillStyle = cv; ctx.fillRect(0, 0, PLAY_R, H);
+  // event banner (Golden Hour, quest complete) sliding in under the HUD
+  if (S.banner.t > 0 && S.state !== 'title') {
+    const age = 3.4 - S.banner.t;
+    const slide = clamp(age / 0.35, 0, 1), fade = clamp(S.banner.t / 0.6, 0, 1);
+    const by = 66 + (1 - slide) * -34;
+    ctx.globalAlpha = Math.min(slide, fade);
+    ctx.fillStyle = 'rgba(20,14,50,.82)'; rounded(500 - 300, by, 600, 74, 16); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,205,120,.8)'; ctx.lineWidth = 2;
+    rounded(500 - 300, by, 600, 74, 16); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 31px Georgia'; ctx.fillStyle = '#ffd996';
+    ctx.fillText(S.banner.title, 500, by + 36);
+    ctx.font = 'italic 18px Georgia'; ctx.fillStyle = '#f6ead2';
+    ctx.fillText(S.banner.sub, 500, by + 61);
+    ctx.globalAlpha = 1;
+  }
   // danger vignette while the line is about to snap
   if (S.state === 'reel' && S.tension > 0.72) {
     const danger = clamp((S.tension - 0.72) / 0.28, 0, 1) * (0.55 + 0.3 * Math.sin(S.t * 10));
@@ -671,8 +979,8 @@ function draw() {
     ctx.font = 'bold 30px Georgia'; ctx.textAlign = 'center';
     ctx.globalAlpha = clamp(S.messageT, 0, 1);
     ctx.strokeStyle = 'rgba(20,14,50,.9)'; ctx.lineWidth = 6;
-    ctx.strokeText(S.message, 500, 96); ctx.fillStyle = '#ffd996';
-    ctx.fillText(S.message, 500, 96); ctx.globalAlpha = 1;
+    ctx.strokeText(S.message, 500, 292); ctx.fillStyle = '#ffd996';
+    ctx.fillText(S.message, 500, 292); ctx.globalAlpha = 1;
   }
   if (S.state === 'title') {
     ctx.fillStyle = 'rgba(12,9,34,.34)'; ctx.fillRect(0, 0, PLAY_R, H);
@@ -722,12 +1030,12 @@ function draw() {
     ctx.strokeText('One dusk. One lantern. The Moon Koi is rising.', 500, 298);
     ctx.fillText('One dusk. One lantern. The Moon Koi is rising.', 500, 298);
     // how-to panel
-    ctx.fillStyle = 'rgba(16,12,42,.78)'; rounded(252, 516, 496, 128, 16); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,214,150,.55)'; ctx.lineWidth = 1.6; rounded(252, 516, 496, 128, 16); ctx.stroke();
-    ctx.font = '22px Georgia'; ctx.fillStyle = '#f6ead2';
-    ctx.fillText('🎯 Cast far · sink the lure deep · strike on the ❗', 500, 554);
-    ctx.fillText('🎣 Reel gently — keep the tension in the green', 500, 588);
-    ctx.fillText('🏮 Earn 500 coins or land the Moon Koi before night', 500, 622);
+    ctx.fillStyle = 'rgba(16,12,42,.78)'; rounded(212, 516, 576, 128, 16); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,150,.55)'; ctx.lineWidth = 1.6; rounded(212, 516, 576, 128, 16); ctx.stroke();
+    ctx.font = '20.5px Georgia'; ctx.fillStyle = '#f6ead2';
+    ctx.fillText('🎯 Cast far · sink deep · strike instantly for a Perfect!', 500, 554);
+    ctx.fillText('🔥 Chain catches into a streak · finish quests, dress the pier', 500, 588);
+    ctx.fillText('✨ Golden Hour pays double · 500 coins or the Moon Koi wins', 500, 622);
     // tonight's catch: species value strip along the bottom
     ctx.fillStyle = 'rgba(16,12,42,.62)'; rounded(96, 656, 808, 118, 16); ctx.fill();
     ctx.strokeStyle = 'rgba(255,214,150,.4)'; ctx.lineWidth = 1.4; rounded(96, 656, 808, 118, 16); ctx.stroke();
@@ -735,11 +1043,13 @@ function draw() {
     ctx.fillText('— TONIGHT’S CATCH —', 500, 682);
     SPECIES.forEach((sp, i) => {
       const cx = 158 + i * 114;
-      ctx.font = '30px Georgia'; ctx.fillText(sp.emoji, cx, 716);
+      ctx.font = '30px Georgia'; ctx.fillText(sp.emoji, cx, 714);
       ctx.font = 'bold 15px Georgia'; ctx.fillStyle = '#ffd996';
-      ctx.fillText(`${sp.value}🪙`, cx, 740);
-      ctx.font = '13px Georgia'; ctx.fillStyle = 'rgba(246,234,210,.9)';
-      ctx.fillText(sp.name, cx, 760);
+      ctx.fillText(`${sp.value}🪙`, cx, 736);
+      ctx.font = '13px Georgia'; ctx.fillStyle = 'rgba(246,234,210,.92)';
+      ctx.fillText(sp.name, cx, 753);
+      ctx.font = 'italic 11.5px Georgia'; ctx.fillStyle = 'rgba(205,188,245,.9)';
+      ctx.fillText(sp.temper, cx, 768);
     });
     ctx.font = 'bold 30px Georgia'; ctx.fillStyle = '#ffd24d';
     ctx.strokeStyle = 'rgba(24,14,54,.9)'; ctx.lineWidth = 6;
@@ -752,20 +1062,44 @@ function draw() {
 
 // Staged screenshot states (?shot=cover|cast|reel|catch).
 const shot = params.get('shot');
-if (shot === 'cast') {
+if (shot === 'cover') {
+  S.coins = 145; S.caught = 4; S.streak = 3; S.bestStreak = 3;
+  S.questIdx = 1; S.questBest = 24; S.decor.bunting = true;
+  el('log').innerHTML = '<li>🐡 <b>Lantern Bass</b> 1.2kg · +52🪙 🔥×3</li><li>🐟 <b>River Trout</b> 0.9kg · +29🪙 🔥×2</li>';
+  refreshHud();
+} else if (shot === 'cast') {
   reset(); S.state = 'wait'; S.lure.x = 720; S.lure.depth = 0.62;
-  S.interested = S.fish[3]; S.interested.x = 668; S.interested.y = WATER_Y + 250;
-  S.biteWindow = 9; S.coins = 145; S.caught = 4; refreshHud();
-  hint('❗ A bite! Press <b>Space</b> now to set the hook!');
+  S.timeLeft = 96;
+  S.coins = 210; S.caught = 6; S.streak = 3; S.bestStreak = 3;
+  el('log').innerHTML = '<li>🐡 <b>Lantern Bass</b> 1.1kg · +49🪙 🔥×3</li><li>🐠 <b>Dusk Perch</b> 0.7kg · +17🪙 🔥×2</li>';
+  S.questIdx = 1; S.questBest = 38; S.decor.bunting = true; S.decor.goldenRod = true;
+  S.golden = { active: true, left: 18, fired: true };
+  banner('✨ GOLDEN HOUR ✨', 'Every catch is worth double — rare fish are gathering!');
+  S.banner.t = 3.2;
+  S.fish.push(spawnFish('Golden Carp'));
+  const carp = S.fish[S.fish.length - 1];
+  carp.x = 640; carp.y = WATER_Y + 268; carp.face = 1; carp.dir = 1;
+  S.interested = carp; S.biteWindow = 9; S.biteWindowMax = 9; refreshHud();
+  hint('❗ A bite! Press <b>Space</b> now — instant strike = Perfect!');
 } else if (shot === 'reel') {
-  reset(); S.coins = 230; S.caught = 7;
-  const bass = S.fish.find((f) => f.sp.name === 'Lantern Bass') || S.fish[0];
-  hookFish(bass); S.tension = 0.58; S.distance = 0.46; refreshHud();
+  reset(); S.coins = 285; S.caught = 8; S.streak = 4; S.bestStreak = 4; S.timeLeft = 74;
+  S.questIdx = 3; S.questBest = 44; S.decor.bunting = true; S.decor.goldenRod = true;
+  el('log').innerHTML = '<li>🐟 <b>Mud Catfish</b> 1.6kg · +96🪙 🔥×4</li><li>🐡 <b>Lantern Bass</b> 1.2kg · +55🪙 🔥×3</li>';
+  S.weather.idx = 3; // fireflies
+  const bass = spawnFish('Lantern Bass');
+  bass.x = 606; S.fish.push(bass);
+  hookFish(bass); S.tension = 0.62; S.distance = 0.46; refreshHud();
+  say('It surges hard — ease off!');
 } else if (shot === 'catch') {
-  reset(); S.coins = 375; S.caught = 9; S.state = 'card'; refreshHud();
+  reset(); S.coins = 462; S.caught = 10; S.state = 'card'; S.timeLeft = 58;
+  S.streak = 5; S.bestStreak = 5; S.questIdx = 3; S.questBest = 130;
+  S.decor.bunting = true; S.decor.goldenRod = true;
+  el('log').innerHTML = '<li>✨ <b>Golden Carp</b> 1.4kg · +312🪙 🔥×5</li><li>🐟 <b>Mud Catfish</b> 1.5kg · +88🪙 🔥×4</li>';
+  refreshHud();
   celebrate(212, WATER_Y - 44, true);
-  S.floaters.push({ x: 170, y: WATER_Y - 118, text: '+148 🪙', life: 9, size: 42 });
-  showCard('✨ Golden Carp!', '⭐⭐⭐⭐⭐<br>1.4 kg · sold for <b>148 coins</b>.<br>The lantern glows a little brighter.');
+  S.floaters.push({ x: 222, y: WATER_Y - 118, text: '+312 🪙', life: 9, size: 42 });
+  S.floaters.push({ x: 222, y: WATER_Y - 162, text: '🔥 streak ×5', life: 9, size: 28 });
+  showCard('✨ Golden Carp!', '⭐⭐⭐⭐⭐<br>1.4 kg · sold for <b>312 coins</b><br><small>🔥 streak +60% · ✨ Golden Hour ×2 · 🎯 perfect +8</small><br>The lantern glows a little brighter.');
 }
 refreshHud();
 

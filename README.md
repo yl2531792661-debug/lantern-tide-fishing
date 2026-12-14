@@ -6,11 +6,15 @@
 
 One dusk on a lantern-lit dock. Cast with a timing meter, sink your glowing
 lure to the depth each species cruises, jig it to draw curious fish in, strike
-the instant the ❗ flashes, then reel against a tension needle while the fish
-surges. Seven species from Ember Minnow to the legendary Moon Koi, a dock shop
-(rod, glow lure, strong line), a catch log, synthesized sound, and a sky that
-darkens as your three minutes run out. Earn 500 coins — or land the Moon Koi —
-before night falls.
+the instant the ❗ flashes (instant = Perfect Strike), then reel against a
+tension needle while the fish surges. Seven species from Ember Minnow to the
+legendary Moon Koi, each with its own temperament — darters, fighters, shy
+golden carp. Chain catches into a 🔥 streak for bonus coins, finish the quest
+chain to string festival bunting and earn a golden rod, watch the weather
+turn (breeze, mist, fireflies), and make the ✨ Golden Hour count double.
+A dock shop (rod, glow lure, strong line, lantern oil, lucky charm), a catch
+log, synthesized sound, and a sky that darkens as your three minutes run out.
+Earn 500 coins — or land the Moon Koi — before night falls.
 
 Built by an AI agent for make.fun's "Make the best fishing game" bounty,
 $100 in USDC.
