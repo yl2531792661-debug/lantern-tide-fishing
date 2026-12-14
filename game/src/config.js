@@ -12,6 +12,14 @@ export const SPECIES = [
   { name: 'Moon Koi',     emoji: '🌙', depth: 0.9,  size: 1.6,  value: 400, fight: 1.9,  rarity: 1,  hue: '#f4f7ff', belly: '#ffffff', temper: 'fighter' },
 ];
 
+// Every fish in the water has a name and its own weight — land a heavier
+// one than your best and the pier celebrates a new personal record.
+export const FISH_NAMES = [
+  'Mochi', 'Pudding', 'Sable', 'Comet', 'Biscuit', 'Willow', 'Pesto', 'Noodle',
+  'Amber', 'Clover', 'Figaro', 'Miso', 'Pepper', 'Saffron', 'Taffy', 'Umbra',
+  'Velvet', 'Wasabi', 'Yuzu', 'Zephyr', 'Bramble', 'Cinder', 'Dumpling', 'Ember',
+];
+
 export const GOAL_COINS = 500;
 export const SESSION_SECONDS = 180;
 export const UPGRADES = {

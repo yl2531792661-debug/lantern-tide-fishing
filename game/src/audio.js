@@ -58,6 +58,13 @@ export const sfx = {
   quest() { [880, 1108, 1318, 1760].forEach((n, i) => tone(n, 0.3, 'triangle', 0.11, null, i * 0.1)); },
   golden() { [659, 988, 1318, 1975].forEach((n, i) => tone(n, 0.5, 'sine', 0.1, null, i * 0.14)); },
   weather() { noise(0.7, 0.035, 500); },
+  // The Moon Koi sting: a slow pentatonic harp shimmer under a moonbeam.
+  legendary() {
+    [587, 880, 1174, 1568, 2093, 2637].forEach((n, i) => tone(n, 0.9, 'sine', 0.09, null, i * 0.16));
+    tone(293, 1.6, 'triangle', 0.07);
+  },
+  record() { [1046, 1318, 1568].forEach((n, i) => tone(n, 0.32, 'triangle', 0.11, null, i * 0.09)); },
+  meow() { tone(720, 0.22, 'sine', 0.05, 980); tone(980, 0.18, 'sine', 0.04, 640, 0.16); },
   win() { [523, 659, 784, 1046, 1318].forEach((n, i) => tone(n, 0.45, 'triangle', 0.12, null, i * 0.16)); },
   lose() { [392, 330, 262].forEach((n, i) => tone(n, 0.4, 'sine', 0.1, null, i * 0.2)); },
 };
